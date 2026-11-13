@@ -116,8 +116,9 @@ Package-by-domain layout — [ADR-0002](./adr/0002-organize-code-by-domain-with-
 
 ## Constraints & known tech-debt
 
-- **Docker is required for integration tests and the demo, but `docker` was not found on PATH on the owner's machine.** Unit tests run without it. Install or start Docker Desktop before the scaffold smoke test can be fully green locally; CI has Docker regardless.
-- **`buf` and `golangci-lint` are extra tools to install** (`go install` or binary releases); the scaffold pins their versions in the Makefile.
+- **Docker is required for integration tests and the demo.** Unit tests run without it; CI has Docker regardless.
+- **Tools are pinned in the `Makefile`** (buf, protoc-gen-go, protoc-gen-go-grpc, golangci-lint, goose) and run via `go run pkg@version` — only the Go toolchain and GNU make are needed. buf v1.75 needs Go ≥ 1.26.7, so `make generate` auto-switches the toolchain (`GOTOOLCHAIN=auto`). On Windows, `make` comes from `winget install ezwinports.make`.
+- **PostgreSQL image is `postgres:17.6-alpine`**, pinned in `docker-compose.yml` and `internal/testutil.PostgresImage` — change both together.
 - **Roadmap wording predates the gRPC choice:** `docs/roadmap.md` and `docs/spikes.md` still say `POST /payments` and "HTTP auth middleware". Re-run `/sdd:roadmap` after this map so the zones point at `internal/grpcapi/` and the real packages.
 - **AI reviewer in CI is deferred** — a Claude GitHub Action on pull requests was discussed and postponed until after the scaffold; it needs an `ANTHROPIC_API_KEY` repository secret added by the owner.
 

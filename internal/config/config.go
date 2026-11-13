@@ -1,0 +1,106 @@
+// Package config turns PAYFLOW_* environment variables into validated,
+// per-binary configuration. Every binary loads its config once at start-up
+// and fails fast on a missing or malformed value.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+)
+
+// ErrInvalid is wrapped by every validation failure returned from a Load* function.
+var ErrInvalid = errors.New("invalid configuration")
+
+// Getenv looks up an environment variable; os.Getenv satisfies it.
+type Getenv func(key string) string
+
+// API is the configuration of the api binary.
+type API struct {
+	DatabaseURL string
+	GRPCAddr    string
+	HTTPAddr    string
+	LogLevel    slog.Level
+}
+
+// Worker is the configuration of the worker binary.
+type Worker struct {
+	DatabaseURL string
+	LogLevel    slog.Level
+}
+
+// MockProvider is the configuration of the mockprovider binary.
+type MockProvider struct {
+	HTTPAddr string
+	LogLevel slog.Level
+}
+
+// LoadAPI reads the api binary's configuration.
+func LoadAPI(getenv Getenv) (API, error) {
+	r := reader{getenv: getenv}
+	cfg := API{
+		DatabaseURL: r.required("PAYFLOW_DATABASE_URL"),
+		GRPCAddr:    r.withDefault("PAYFLOW_GRPC_ADDR", ":9090"),
+		HTTPAddr:    r.withDefault("PAYFLOW_HTTP_ADDR", ":8080"),
+		LogLevel:    r.logLevel(),
+	}
+	return cfg, r.err()
+}
+
+// LoadWorker reads the worker binary's configuration.
+func LoadWorker(getenv Getenv) (Worker, error) {
+	r := reader{getenv: getenv}
+	cfg := Worker{
+		DatabaseURL: r.required("PAYFLOW_DATABASE_URL"),
+		LogLevel:    r.logLevel(),
+	}
+	return cfg, r.err()
+}
+
+// LoadMockProvider reads the mockprovider binary's configuration.
+func LoadMockProvider(getenv Getenv) (MockProvider, error) {
+	r := reader{getenv: getenv}
+	cfg := MockProvider{
+		HTTPAddr: r.withDefault("PAYFLOW_MOCKPROVIDER_ADDR", ":8081"),
+		LogLevel: r.logLevel(),
+	}
+	return cfg, r.err()
+}
+
+// reader collects every problem so start-up reports them all at once.
+type reader struct {
+	getenv   Getenv
+	problems []string
+}
+
+func (r *reader) required(key string) string {
+	v := strings.TrimSpace(r.getenv(key))
+	if v == "" {
+		r.problems = append(r.problems, key+" is required")
+	}
+	return v
+}
+
+func (r *reader) withDefault(key, def string) string {
+	if v := strings.TrimSpace(r.getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func (r *reader) logLevel() slog.Level {
+	raw := r.withDefault("PAYFLOW_LOG_LEVEL", "info")
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(raw)); err != nil {
+		r.problems = append(r.problems, fmt.Sprintf("PAYFLOW_LOG_LEVEL %q is not one of debug, info, warn, error", raw))
+	}
+	return lvl
+}
+
+func (r *reader) err() error {
+	if len(r.problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrInvalid, strings.Join(r.problems, "; "))
+}

@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package payflow.v1;
+
+// PaymentService is the merchant-facing API. It has no RPCs yet: the first
+// one (CreatePayment) arrives with roadmap step 2. Liveness is served by the
+// standard grpc.health.v1.Health service registered next to it.
+service PaymentService {}

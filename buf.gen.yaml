@@ -1,0 +1,18 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/OksanaChebotarova/PayFlow/gen
+clean: true
+plugins:
+  # Local plugins, version-pinned in the Makefile (PROTOC_GEN_GO_VERSION,
+  # PROTOC_GEN_GO_GRPC_VERSION) and put on PATH by `make generate`.
+  - local: protoc-gen-go
+    out: gen
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: gen
+    opt: paths=source_relative
+inputs:
+  - directory: api/proto
