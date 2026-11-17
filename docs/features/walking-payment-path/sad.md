@@ -15,26 +15,23 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
 
 ## 1. Introduction and goals
 
-<!-- 🎯 Why: durable memory of «what + the three dominant qualities + who cares». A year from
-     now nobody recalls which three qualities were critical for this system.
-     📋 Write: 1 ¶ intent + 3 lines of top-3 quality goals + a stakeholders table.
-     ¶4 is the override slot — critic `Override` resolutions emit «Decision override: <headline>
-     — rationale: <reason>» bullets here so downstream skills see the deliberate choice. -->
-
-**Intent.** <One paragraph from spec §2 Goals — what we're building and for whom.>
+**Intent.** The walking payment path makes a payment travel from a Merchant's create request to a final status through every part of PayFlow (api → PostgreSQL → worker → Provider → provider notification → api) with no manual step, proven by an automated end-to-end check. It fixes the contract roadmap steps 3–8 build on: the input fields and their validation, the five payment statuses, the shape of a payment read and merchant scoping. It also fixes three rules, each with its own check: a provider outage never loses a payment, an irrelevant provider notification never changes one, and a repeated charge request never charges twice. The step serves the Merchant (create a payment, learn its outcome), the Owner (a thin, always-runnable path to hang each next invariant on) and the Interviewer (a green check proving the path exists).
 
 **Top-3 quality goals (1-liners; full scenarios in §10):**
 
-1. <e.g. "Availability under partial failure of a downstream module">
-2. <e.g. "Read performance for the dashboard under data-scale growth">
-3. <e.g. "Recoverability with <30 min RTO">
+1. **Status integrity** — the first final outcome recorded wins and a final status never changes (0 final-status regressions).
+2. **Charge-once under retries** — however many times a charge request is delivered, the Provider takes the money at most once per payment, and a provider outage only delays a payment, never loses it.
+3. **End-to-end timeliness** — create → succeeded within 5 s of the create acknowledgement, on every CI run.
 
 **Stakeholders.**
 
 | Role | Interest | Sign-off owner? |
 |---|---|---|
-| <author role from glossary> | <feature usage> | No |
-| <consumer role from glossary> | <read usage> | No |
+| Merchant | Creates payments and reads their status; must never see another merchant's payment | No |
+| Provider | Receives charge requests, reports charge outcomes as provider notifications; played by the mock provider | No |
+| Owner (Ksym Owly) — stakeholder, not a system actor | A thin path that roadmap steps 3–8 extend without reopening this step (reopen-count KPI) | No |
+| Interviewer — stakeholder, not a system actor | A green end-to-end check that proves the path exists | No |
+| Security Lead | Reviews the merchant authorization boundary and the knowingly unauthenticated notification intake (spec §6.1: security review required) | Yes |
 | Tech Lead | SAD approval | Yes |
 
 <!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
