@@ -38,30 +38,30 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
 
 ## 2. Constraints
 
-<!-- 🎯 Why: §4 strategy only works when §2 has fixed WHAT IS ALREADY FIXED — stack, versions,
-     deadline, regulatory. This is an input, not an output.
-     📋 Write: four blocks — Technical / Organisational / Conventions / Regulatory.
-     📌 Pin versions («<datastore> 18», not «<datastore>»); «Q3 deadline — hard», not «ideally».
-     Never N/A — every feature inherits at least Conventions + Technical. -->
-
 **Technical.**
-- <Language + version>
-- <Framework(s) + version>
-- <Datastore(s) + version>
-- <Architecture convention — e.g. the layering style from the project convention file>
+- Go 1.26 (installed toolchain `go1.26.5`; `make generate` switches to ≥ 1.26.7 for buf via `GOTOOLCHAIN=auto`) — repo [ADR-0001](../../adr/0001-build-on-go-and-postgresql.md).
+- PostgreSQL 17.6 (`postgres:17.6-alpine`, pinned in `docker-compose.yml` and `internal/testutil.PostgresImage` — change both together), accessed with `pgx/v5` + `pgxpool`, hand-written SQL per domain `repository.go`; goose SQL migrations with timestamped versions, embedded via `migrations.FS` — repo [ADR-0003](../../adr/0003-guard-invariants-in-postgres-and-orchestrate-in-go.md).
+- Merchant API over gRPC (`google.golang.org/grpc`, contract in `api/proto/payflow/v1/`, `buf generate` into committed `gen/`); provider notification intake and `/healthz` over HTTP via `chi` — repo [ADR-0004](../../adr/0004-serve-merchants-over-grpc-and-webhooks-over-http.md).
+- Package-by-domain with three binaries (`cmd/api`, `cmd/worker`, `cmd/mockprovider`); binaries talk to each other only through PostgreSQL and HTTP; wiring is explicit constructor injection in `main.go` — repo [ADR-0002](../../adr/0002-organize-code-by-domain-with-three-binaries.md).
+- Invariants are DB constraints (CHECK, unique / partial unique indexes, FK), never only Go checks; no stored procedures — repo ADR-0003. A rule that compares a row's old and new values (a final status never changes) cannot be a CHECK; §4 decides how it is enforced.
+- Integration and end-to-end tests need Docker (Testcontainers); unit tests do not.
 
 **Organisational.**
-- <Effort budget — e.g. 3 person-weeks>
-- <Deadline — e.g. 2026-Q3 hard>
-- <Team composition>
+- One developer (the Owner), part-time; no external deadline. Effort budget: the roadmap sizes this step M.
+- A green step is never reopened; build order is walking skeleton first, then one invariant + its test per roadmap step (`docs/idea-brief.md` §6, `docs/roadmap.md`).
+- **Local-only until roadmap steps 3 and 6 (hard).** The stack runs only on the developer's machine and in CI. This is the condition under which the spec's accepted security debt (non-secret merchant identifier, unsigned provider notifications) is tolerable, so it is enforced in configuration: every port published by `docker-compose.yml` is bound to `127.0.0.1` (see §7).
 
 **Conventions.**
-- <Link to the project's convention file>
-- <Naming, ID strategy, error-handling pattern>
+- [`CLAUDE.md`](../../../CLAUDE.md) and the Conventions section of [`docs/architecture-map.md`](../../architecture-map.md).
+- Domain sentinel errors wrapped with `%w`, translated to gRPC status + `google.rpc.ErrorInfo` only in `internal/grpcapi`; the HTTP notification endpoint answers with plain status codes.
+- IDs are UUIDv7 generated in Go, stored as `uuid`; every merchant-facing query is scoped by `merchant_id`; multi-statement work goes through `postgres.WithTx`.
+- `PAYFLOW_*` env vars validated at start-up (fail fast); `log/slog` JSON with `payment_id` / `job_id` / `merchant_id` where known.
+- Test first; unit tests table-driven next to the code; PostgreSQL tests behind `//go:build integration`; end-to-end scenarios in `test/e2e/`.
 
 **Regulatory / external.**
-- <e.g. data-retention / deletion behaviour per ADR-NNNN>
-- <e.g. applicable compliance controls, or N/A with a reason>
+- No cardholder data and no personal data: money never passes through PayFlow, no payer data is collected, merchants must not put personal data in the order id (spec §6.1). PCI DSS and GDPR obligations: N/A for this step.
+- Data classification: confidential commercial data of a merchant (amounts, order ids).
+- Accepted security debt — merchant identifier is not a secret (closed by step 3), provider notifications are unauthenticated (closed by step 6) — tolerable only under the local-only constraint above; tracked in §11.
 
 ## 3. Context and scope
 
