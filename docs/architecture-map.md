@@ -55,8 +55,8 @@ C4Container
     Rel(api, db, "Writes payment and job in one transaction", "pgx")
     Rel(worker, db, "Claims jobs with a lease and updates status", "pgx")
     Rel(worker, provider, "Charges and checks status", "HTTP")
-    Rel(provider, api, "Sends signed webhooks", "HTTP")
-    Rel(mock, api, "Sends signed webhooks in tests and demo", "HTTP")
+    Rel(provider, api, "Sends webhooks (signed from roadmap step 6)", "HTTP")
+    Rel(mock, api, "Sends webhooks in tests and demo (signed from roadmap step 6)", "HTTP")
 ```
 
 ## Module inventory
@@ -76,7 +76,7 @@ Package-by-domain layout — [ADR-0002](./adr/0002-organize-code-by-domain-with-
 | httpapi | `internal/httpapi/` | transport | `cmd/api/main.go` (new) | chi router: webhook endpoint, health |
 | payment | `internal/payment/` | domain + service + repository | `internal/grpcapi` (new) | Payment entity, state machine, create / get, conditional status transitions |
 | merchant | `internal/merchant/` | domain + service + repository | `internal/grpcapi` (new) | Merchants, hashed API keys, lookup by key |
-| webhook | `internal/webhook/` | service + repository | `internal/httpapi` (new) | Signature check, processed `event_id` dedupe, applies events to payments |
+| webhook | `internal/webhook/` | service + repository | `internal/httpapi` (new) | Applies provider notifications to payments; signature check and processed `event_id` dedupe arrive with roadmap step 6 |
 | provider | `internal/provider/` | client | `internal/worker` (new) | Provider interface + HTTP client used by the worker |
 | worker | `internal/worker/` | runtime | `cmd/worker/main.go` (new) | Job claiming, leases, retries with back-off, status checks |
 | mockprovider | `internal/mockprovider/` | fake service | `cmd/mockprovider/main.go` (new) | Scripted scenarios: success, decline, timeout, delay, timeout-but-charged |

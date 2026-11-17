@@ -65,37 +65,32 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
 
 ## 3. Context and scope
 
-<!-- 🎯 Why: draws the SYSTEM BOUNDARY — who talks to it from outside, where the trust zone ends.
-     Without §3, §5 and §8 (authorization) blur — unclear what's «inside» vs «outside».
-     📋 Write: 2–3 sentences of business context + an external-systems table + a C4Context block.
-     📌 «External: none (deliberate, no third-party in v1)» is itself a decision worth stating.
-     Trust boundary — the line past which you don't trust data without checking it.
-     Never N/A — greenfield still draws the planned actors + external systems. -->
+A Merchant asks PayFlow to collect an amount in a supported currency for one of its orders and later reads the payment's status. PayFlow never touches money: it delivers one charge request per payment to the Provider and learns the outcome from the Provider's asynchronous provider notification, which it treats as the source of a final status. In this step the Provider is the mock provider, and both the merchant identity and the provider notification are trusted without proof — the trust boundary is held only by the local-only constraint (§2) until roadmap steps 3 and 6.
 
-<Business context in 2–3 sentences. What the system does for whom.>
-
-<!-- brownfield: <one-line scan summary> (or «N/A — greenfield repo» if no source existed) -->
+<!-- brownfield: scaffold only (commit b98bde0) — three binaries boot, gRPC PaymentService has no RPCs, HTTP router serves /healthz, baseline migration only; docs/architecture-map.md reflects 824ed15 (the scaffold materialized it unchanged) -->
 
 **External systems (in / out):**
 
 | Actor or system | Type | Interaction |
 |---|---|---|
-| <author role> | Person | <what they do> |
-| <external service> | System (internal/external) | <interaction> |
-| <identity provider> | System (external) | <provides auth tokens> |
+| Merchant | Person (external client) | Creates payments and reads them by payment id over gRPC; names itself with a merchant identifier carried alongside each request, not inside payment data |
+| Provider | System (external) — played by the mock provider binary in tests and the demo | Receives charge requests over HTTP, keyed by the payment id; answers with an acceptance carrying its provider reference; reports the outcome later as a provider notification naming the payment id |
 
-**C4 Context (L1):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. -->
+**Trust boundary.** Everything arriving from the Merchant or the Provider crosses it. In this step the merchant identifier is checked only for existence against the pre-provisioned merchants (proof of ownership arrives with step 3), and provider notifications are not authenticated (authenticity checks, event deduplication and stale-event ordering arrive with step 6). The mock provider's code lives in this repository, but it sits outside the boundary: it talks to PayFlow only through the provider HTTP contract, keeps its own state in memory and never imports PayFlow's domain packages or touches its database ([ADR-0001](adr/0001-keep-the-mock-provider-outside-payflow-behind-the-provider-http-contract.md)).
+
+**C4 Context (L1):**
 
 ```mermaid
 C4Context
-    title <feature> — System Context
+    title walking-payment-path — System Context
 
-    Person(actor, "<Actor role>", "<intent>")
-    System(app, "<Our system>", "<one-sentence description>")
-    System_Ext(ext, "<External system>", "<one-sentence description>")
+    Person(merchant, "Merchant", "Business client that creates payments for its orders and reads their outcome")
+    System(payflow, "PayFlow", "Records payments, delivers one charge request per payment to the provider and applies the reported outcome")
+    System_Ext(provider, "Provider", "External payment service that moves money; played by the mock provider in tests and the demo")
 
-    Rel(actor, app, "<interaction>", "<protocol>")
-    Rel(app, ext, "<interaction>", "<protocol>")
+    Rel(merchant, payflow, "Creates a payment, reads it by payment id", "gRPC, merchant identifier in request metadata")
+    Rel(payflow, provider, "Delivers the charge request keyed by the payment id", "HTTP/JSON")
+    Rel(provider, payflow, "Sends a provider notification with the charge outcome for a payment id, unsigned until step 6", "HTTP/JSON")
 ```
 
 ## 4. Solution strategy
