@@ -4,7 +4,7 @@ owner: "Ksym Owly"
 reviewers: ["Tech Lead", "Security Lead"]
 updated_at: "2026-11-17"
 feature_size: "M"
-target_surfaces: []  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
+target_surfaces: [backend-service, worker]  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
 
 # Software Architecture Document — walking-payment-path
@@ -95,17 +95,14 @@ C4Context
 
 ## 4. Solution strategy
 
-<!-- 🎯 Why: the 3–4 STRATEGIC PILLARS every ADR grows from. Without §4 each ADR looks random —
-     there's no umbrella. ⭐ The densest section — the blast-radius gate fires almost always here
-     (decisions are irreversible + multi-module).
-     📋 Write: 3–4 choices; each a heading + 2–3 sentences of rationale.
-     📌 «Store content as a table of typed blocks» is a pillar — ADR-0001 grows from it. -->
+**Target surfaces:** `backend-service` (the `api` binary: merchant gRPC API + HTTP provider-notification intake) and `worker` (the `worker` binary: delivers charge requests, no request/response surface of its own). No UI surface. Two surfaces follow directly from the three-binary split already fixed by repo [ADR-0002](../../adr/0002-organize-code-by-domain-with-three-binaries.md), so this is recorded inline, not as a new ADR. The mock provider is not a surface of PayFlow: it plays the external Provider ([ADR-0001](adr/0001-keep-the-mock-provider-outside-payflow-behind-the-provider-http-contract.md)), and its work is planned as test infrastructure.
 
 **Top strategic choices (the seeds for ADRs):**
 
-1. **<e.g. Module isolation through events>** — <2–3 sentences citing quality goals + constraints>.
-2. **<e.g. Single-store persistence>** — <2–3 sentences>.
-3. **<e.g. Server-rendered read side>** — <2–3 sentences>.
+1. **The database hands work over and settles races.** The payment and its one charge request are inserted in one transaction, so a payment never exists without its charge request (AC-15). The charge request is a row in a generic `jobs` table, unique per kind and payment ([ADR-0003](adr/0003-queue-charge-requests-in-a-generic-jobs-table-unique-per-kind-and-payment.md)). A final status is applied by one conditional update guarded by `processing`, so the first final outcome wins and a final status never changes ([ADR-0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md)). Serves quality goals 1 and 2 under the repo rule that invariants live in PostgreSQL.
+2. **The payment id is the only key across the provider boundary.** It deduplicates repeated charge requests and correlates provider notifications, so an outcome can be applied before PayFlow knows the provider reference ([ADR-0006](adr/0006-use-the-payment-id-as-the-provider-deduplication-and-correlation-key.md)). Serves quality goals 1 and 2; closes the early-notification race from the spec's adversarial review.
+3. **Merchant identity travels beside the request.** A gRPC metadata entry is resolved by a server interceptor into the request context; handlers and the payment domain never see where it came from, so step 3 swaps only the interceptor ([ADR-0002](adr/0002-carry-merchant-identity-in-grpc-metadata-resolved-by-an-interceptor.md)). Serves the spec goal that later steps never change this step's inputs; resolves spec OQ-1.
+4. **This step's mechanisms are deliberately replaceable.** The worker claims due jobs by short polling with a row lock held across the provider call and retries after a fixed 2 s delay with no cap ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md)). Step 8 replaces the claim with a lease and capped back-off; the rules (charge-once, outage never loses a payment) do not change. Serves quality goal 3 (first delivery ≤ 1 s) while keeping step 8's invariant out of this step.
 
 Each tactical decision in later sections should trace to one of these seeds. Tactical decisions that *contradict* a strategic choice are red flags — surface them in §11.
 
