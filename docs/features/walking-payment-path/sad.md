@@ -273,25 +273,30 @@ The mock provider makes exactly one delivery attempt per notification and ignore
 
 ## 7. Deployment view
 
-<!-- 🎯 Why: the TOPOLOGY DevOps must know without reading the deploy charts — how many replicas,
-     where the background worker lives, AT WHAT NUMBERS we scale.
-     📋 Write: 2–3 sentences on topology + monitoring + concrete threshold numbers.
-     📌 e.g. «500 authors → partition by quarter» (not «we'll think about scale later»).
-     🎯 N/A allowed for XS/S that reuses an existing deployment unit with no change.
-     Deployment-diagram scaffold → templates/deployment.md. -->
+The step runs only on the developer's machine and in CI, using the existing `docker-compose.yml`: `postgres` (17.6), a one-shot `migrate` job, then one replica each of `api`, `worker` and `mockprovider`. No new deployment unit is added. Every port the compose file publishes is bound to `127.0.0.1` (`127.0.0.1:9090:9090`, `127.0.0.1:8080:8080`, `127.0.0.1:8081:8081`, `127.0.0.1:5432:5432`): this enforces the local-only constraint (§2) under which the unauthenticated merchant identifier, the unsigned notification intake and the mock's `/control` routes are tolerable. Inside the compose network the services reach each other by service name. The end-to-end suite runs against this same stack in CI ([ADR-0008](adr/0008-run-end-to-end-tests-against-the-docker-compose-stack.md)).
 
-<Topology in 2–3 sentences. Where it runs, replicas, scaling thresholds.>
+**New configuration** (validated at start-up, fail fast; defaults are the spec §6 NFR values):
+
+| Binary | Variable | Default | Meaning |
+|---|---|---|---|
+| worker | `PAYFLOW_PROVIDER_URL` | required (compose: `http://mockprovider:8081`) | base URL for charge requests |
+| worker | `PAYFLOW_PROVIDER_TIMEOUT` | `2s` | a delivery attempt with no reply by then counts as "no reply in time" |
+| worker | `PAYFLOW_WORKER_POLL_INTERVAL` | `200ms` | how often the worker looks for a due charge job (first delivery ≤ 1 s) |
+| worker | `PAYFLOW_WORKER_RETRY_DELAY` | `2s` | fixed delay between deliveries of the same charge request |
+| mockprovider | `PAYFLOW_MOCKPROVIDER_NOTIFY_URL` | required (compose: the api's notification route on `http://api:8080`) | where provider notifications are sent |
+| mockprovider | `PAYFLOW_MOCKPROVIDER_MODE` | `notify` | starting behaviour mode (ADR-0007) |
+
+**Readiness before end-to-end scenarios** (resolves spec OQ-3). A provider notification lost while the api is unavailable leaves its payment processing until step 7. This is accepted for the end-to-end test and the demo. The suite starts a scenario only when the api's gRPC health check reports SERVING, the api and mock `/healthz` answer 200, and the worker has written its structured `worker ready` log entry (emitted after its first successful database round-trip). Worker readiness does not affect correctness, since a charge job simply waits in the database, but it keeps cold start-up out of the 5 s measurement.
 
 **Monitoring:**
-- <Metrics — e.g. `<metric_name>`>
-- <Alerts — e.g. «worker lag > 10 min → page on-call»>
-- <Tracing — e.g. spans on the request boundary>
+- Metrics: none in this step; metrics and tracing are roadmap "Advanced" scope.
+- Logs: `slog` JSON to stdout, collected by `docker compose logs`. Events that tests and the Owner rely on: payment created; charge attempt with `job_id`, attempt number and class (retryable / refused / accepted); acceptance recorded; provider-reference conflict; charge job skipped because the payment is final; notification applied; notification ignored with its reason (malformed / unknown payment / already final); `worker ready`.
+- Alerts: N/A — no shared environment to page on; a charge job whose attempt count keeps growing is visible only in logs until step 8 caps retries (§11).
+- Tracing: N/A (roadmap "Advanced").
 
 **Scaling thresholds:**
-- <e.g. comfortable in one table up to N rows/year>
-- <e.g. partition by quarter above N rows/year>
-
-<!-- For XS/S with no deployment change: <!-- N/A: reuses existing deployment unit, no infra change --> -->
+- One replica of each binary. Load testing and throughput targets are out of scope (spec §6 NFR: N/A).
+- `SKIP LOCKED` already lets several worker loops share the jobs table. Each loop holds one pool connection for up to `PAYFLOW_PROVIDER_TIMEOUT` per attempt ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md)), so the worker's pool must stay larger than its number of concurrent loops. Step 8's lease removes this coupling.
 
 ## 8. Crosscutting concepts
 
