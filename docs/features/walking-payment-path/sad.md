@@ -167,31 +167,109 @@ C4Container
 
 ## 6. Runtime view
 
-<!-- 🎯 Why: the RUNTIME FLOW of 1–2 critical scenarios — who talks to whom, when, in what order.
-     Without §6, §5 is just boxes with no life.
-     📋 Write: a Mermaid sequenceDiagram. Participants are names from §5 (don't invent new ones).
-     Messages are semantic («saves a draft»), NO HTTP verbs / paths / status codes — endpoint-level
-     sequences arrive at the `api` stage.
-     📌 e.g. «author → web: composes draft → web → content API: save». Seed the primary flow(s) here;
-     the `sequences` stage then covers every §5 AC (no cap). Never N/A for M+; XS/S keeps ≥1 happy-path flow. -->
+Design seeds the three critical flows below; the `sequences` stage then covers every spec §5 acceptance criterion with a flow or a branch. Participants are the §5 containers. Messages are semantic; RPC names, routes and status codes arrive with the `api` stage.
 
-**Critical flow 1: <flow name>**
+**Critical flow 1: create → charge → notify → read (happy path, with create refusals)** — AC-01 … AC-05, AC-07, AC-09, AC-15
 
 ```mermaid
 sequenceDiagram
-    actor Actor
-    participant Web
-    participant Service
-    participant Store
-    Actor->>Web: <action>
-    Web->>Service: <call>
-    Service->>Store: <write>
-    Store-->>Service: ok
-    Service-->>Web: result
-    Web-->>Actor: confirmation
+    actor M as Merchant
+    participant API as api
+    participant DB as PostgreSQL
+    participant W as worker
+    participant P as Provider (mock)
+    M->>API: create payment (amount, currency, order id) with merchant identifier in metadata
+    API->>DB: look up the merchant
+    alt identifier missing or unknown
+        API-->>M: refused, nothing recorded, nothing revealed
+    else one or more fields invalid
+        API-->>M: invalid argument naming every invalid field
+    else transaction fails
+        API-->>M: unavailable, try again (no payment created)
+    else valid
+        API->>DB: one transaction inserts payment (processing) and its charge job (due now)
+        DB-->>API: committed
+        API-->>M: payment id and status processing
+    end
+    loop every poll interval (200 ms by default)
+        W->>DB: claim one due charge job (FOR UPDATE SKIP LOCKED) and read the payment status
+    end
+    W->>P: deliver charge request (payment id, amount, currency)
+    P-->>W: accepted with provider reference
+    W->>DB: record provider reference if none yet, close job as delivered, commit
+    P->>API: provider notification (payment id, succeeded) within 1 s of acceptance
+    API->>DB: set status succeeded where status is processing
+    DB-->>API: one row updated
+    API-->>P: acknowledged after commit
+    M->>API: read payment by id
+    API->>DB: select payment by id and merchant
+    API-->>M: status succeeded, amount, currency, order id
 ```
 
-**Critical flow 2: <e.g. async event propagation>** — <if applicable, otherwise N/A>.
+**Critical flow 2: delivering a charge request — outage, refusal, already-final** — AC-13, AC-14, AC-18
+
+```mermaid
+sequenceDiagram
+    participant W as worker
+    participant DB as PostgreSQL
+    participant P as Provider (mock)
+    W->>DB: begin, claim one due charge job and read the payment status
+    alt payment already final
+        W->>DB: close job as skipped, log why, no delivery
+    else payment processing
+        W->>P: deliver charge request keyed by payment id
+        alt connection fails, provider internal failure, or no reply within the provider timeout
+            W->>DB: count the attempt, next attempt in 2 s, payment stays processing
+        else provider refuses the request as invalid
+            W->>DB: close job as refused, log, payment stays processing until step 7
+        else accepted, first time or a repeat answered with the original reference
+            W->>DB: store provider reference if none, log a conflict if it differs, close job as delivered
+        end
+    end
+    W->>DB: commit, which releases the job row lock
+```
+
+How the worker classifies a delivery attempt (`internal/provider` returns the class, `internal/worker` acts on it):
+
+| Provider answer | Class | Effect |
+|---|---|---|
+| connection fails, 5xx, or no reply within `PAYFLOW_PROVIDER_TIMEOUT` (default 2 s) | retryable | attempt counted, next attempt 2 s after this one ended, payment stays processing (AC-13) |
+| 2xx whose body cannot be read or carries no provider reference | retryable | same as above. Safe, because a repeat returns the original acceptance (ADR-0006) |
+| 4xx — the provider refuses the request as invalid | refused | job closed as refused, logged, not retried. The payment stays processing until step 7 decides its outcome (spec §3) |
+| 2xx with a provider reference | accepted | reference stored if none yet. A different reference is logged as a conflict and never replaces the first (AC-14) |
+
+The same charge job is retried after each fixed delay; a retry is never a new charge request. The payment row is read without a lock, so a notification can apply an outcome while a delivery is in flight. If the worker dies mid-call, the transaction rolls back and the job is due again, and the mock answers the repeat with its first acceptance ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md), [ADR-0006](adr/0006-use-the-payment-id-as-the-provider-deduplication-and-correlation-key.md)).
+
+**Critical flow 3: provider notification intake** — AC-09, AC-09b, AC-10, AC-11, AC-12, AC-12b, AC-16, AC-17
+
+```mermaid
+sequenceDiagram
+    participant P as Provider (mock)
+    participant API as api
+    participant DB as PostgreSQL
+    P->>API: provider notification (payment id, outcome)
+    alt payment id missing or malformed, or outcome not succeeded, declined or failed
+        API-->>P: acknowledged, log malformed notification ignored
+    else well-formed
+        API->>DB: set status to the outcome where id matches and status is processing
+        alt database cannot record the effect
+            API-->>P: not acknowledged, payment unchanged, a redelivery is handled as new
+        else one row updated
+            API-->>P: acknowledged after commit
+        else no row updated
+            API->>DB: read the payment status by id
+            alt no such payment
+                API-->>P: acknowledged, log notification for unknown payment ignored
+            else already final
+                API-->>P: acknowledged, log notification for final payment ignored
+            end
+        end
+    end
+```
+
+The outcome is applied by one conditional update ([ADR-0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md)). Of two concurrent outcomes, exactly one updates a row and the other takes the "already final" branch (AC-12b). A notification that arrives before the worker records the acceptance still applies. The later acceptance only fills the empty provider reference and never touches the status (AC-10). Every ignored notification leaves one structured log entry with the payment id it named, when it named one.
+
+The mock provider makes exactly one delivery attempt per notification and ignores the answer; it never redelivers on its own. Redelivery (AC-09b) is a test action. A notification lost while PayFlow's api is down therefore leaves the payment processing until step 7's status checks (spec OQ-3, §11).
 
 ## 7. Deployment view
 
