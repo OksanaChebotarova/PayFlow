@@ -108,49 +108,61 @@ Each tactical decision in later sections should trace to one of these seeds. Tac
 
 ## 5. Building block view
 
-<!-- 🎯 Why: INTERNAL DECOMPOSITION — modules, containers, datastores. The static topology: who
-     may talk to whom. Without §5, §6 (the flows) has no vocabulary of participants.
-     📋 Write: 1 ¶ on the style (layered / hexagonal / clean / event-driven) + a folder tree + a
-     C4Container block.
-     📌 Draw ONE Container per declared `target_surface` (frontmatter): a fullstack
-     [backend-service, web-frontend] = a backend-API container + a web/SPA container; a
-     [backend-service, mobile-app] = the API + the mobile app. The Container(web, …) line below is
-     just one surface's container — swap/add per what was declared in §4. → _shared/surfaces.md
-     📌 e.g. «web app, content API, media worker, datastore, object store, CDN». -->
-
-<One paragraph: layered / hexagonal / clean / event-driven, and why.>
+PayFlow keeps the repo's package-by-domain layout (repo ADR-0002): inside a domain package, `<domain>.go` holds types and rules, `service.go` orchestrates, `repository.go` holds hand-written SQL. Transports (`internal/grpcapi`, `internal/httpapi`) only adapt and map errors. Interfaces are declared by the consumer and kept small: for example, the worker declares the `Charger` it needs from `internal/provider`. Binaries meet only in PostgreSQL and over HTTP. This step adds three domain packages (`payment`, `merchant`, `webhook`), the provider client, the worker loop and the mock provider's charge behaviour. It wires them in the three existing `main.go` files.
 
 **Internal decomposition:**
 
 ```
-<e.g. modules/<feature>/>
-├── domain/       <entities + sentinel errors>
-├── app/          <use cases / services>
-├── infra/        <repository + integration impl>
-├── ports/        <handlers, DTOs, error mapping>
-└── wiring        <self-wiring entry point>
+api/proto/payflow/v1/        PaymentService: CreatePayment, GetPayment (+ regenerated gen/payflow/v1/)
+cmd/api/main.go              wires merchant, payment, webhook, grpcapi (+ merchant interceptor), httpapi
+cmd/worker/main.go           wires payment, provider client, worker loop
+cmd/mockprovider/main.go     wires mockprovider (notify URL, default mode)
+internal/
+├── merchant/      merchant.go   Merchant, ErrUnknownMerchant
+│                  repository.go lookup of a pre-provisioned merchant by id
+├── payment/       payment.go    Payment, Status (5 values), field validation collecting every violation,
+│                                sentinels (ErrNotFound, ErrInvalid, ErrAlreadyFinal, …)
+│                  service.go    Create, Get (merchant-scoped), ApplyOutcome, RecordAcceptance
+│                  repository.go payments SQL; Create inserts the payment and its charge job in one WithTx
+├── webhook/       webhook.go    provider notification parsing and validation
+│                  service.go    applies an outcome through payment, logs every ignored notification
+├── provider/      client.go     HTTP client: Charge → acceptance | retryable failure | refusal
+├── worker/        worker.go     poll loop, AC-18 pre-check, outcome classification, fixed-delay retry
+│                  repository.go claim (FOR UPDATE SKIP LOCKED), reschedule, close of jobs
+├── grpcapi/       server.go     PaymentService handlers, merchant interceptor, domain error → gRPC status
+├── httpapi/       router.go     POST provider-notification route → webhook; /healthz
+├── mockprovider/  router.go     charge endpoint (dedupe by payment id), notifier, behaviour modes,
+│                                control endpoints for tests
+└── config/        config.go     new PAYFLOW_* keys (§8)
+migrations/                      merchants, payments, jobs (shape from the data-model stage)
+test/e2e/                        walking path, outage, charge-once, notification rules
 ```
 
-**C4 Container (L2):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. ONE Container per declared target_surface (frontmatter); the web container below is one example surface. -->
+**Who owns which table.** `internal/merchant` reads `merchants`. `internal/payment` owns `payments` and inserts the charge job in the create transaction, because "a payment never exists without its charge request" (AC-15) is a payment rule. `internal/worker` owns the claim, reschedule and close SQL on `jobs` ([ADR-0003](adr/0003-queue-charge-requests-in-a-generic-jobs-table-unique-per-kind-and-payment.md), [ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md)). Every change of a payment's status or provider reference goes through `internal/payment`'s repository functions only ([ADR-0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md)). Splitting the jobs SQL this way (insert in `payment`, queue mechanics in `worker`) keeps AC-15 visible in one function and gives step 8 one place to add the lease. It is recorded inline, since the shared contract, the table's shape, is ADR-0003's. When step 7 adds a `status_check` kind, its insert belongs in `payment` too.
+
+**The mock provider** (`internal/mockprovider`, outside PayFlow per ADR-0001) has two route groups. The provider routes take charge requests: they deduplicate by payment id, keep the charge count, provider reference and first acceptance in memory, and in the default `notify` mode send a success notification to PayFlow's intake within 1 s. The test-only `/control` routes switch the behaviour mode (`notify`, `silent`, `unavailable`, `hang`, `drop`) and read the charge count for a payment id ([ADR-0007](adr/0007-control-the-mock-provider-through-test-only-http-control-endpoints.md)).
+
+**C4 Container (L2):**
 
 ```mermaid
 C4Container
-    title <feature> — Containers
+    title walking-payment-path — Containers
 
-    Person(actor, "<Actor>")
+    Person(merchant, "Merchant", "Creates payments and reads them by payment id")
 
-    Container_Boundary(app, "<Our system>") {
-        Container(web, "<Web/UI>", "<technology>", "<purpose>")
-        Container(api, "<API/handler>", "<technology>", "<purpose>")
-        ContainerDb(db, "<Datastore>", "<technology>", "<purpose>")
+    Container_Boundary(payflow, "PayFlow") {
+        Container(api, "api", "Go, gRPC + chi", "backend-service: merchant gRPC API behind the merchant interceptor, and the HTTP provider-notification intake")
+        Container(worker, "worker", "Go", "worker: claims due charge jobs, delivers charge requests, records acceptances, retries after a fixed delay")
+        ContainerDb(db, "PostgreSQL", "PostgreSQL 17.6", "merchants, payments, jobs")
     }
 
-    System_Ext(ext, "<External>", "<purpose>")
+    System_Ext(provider, "Provider (mock provider)", "Go HTTP service: deduplicates charges by payment id, sends provider notifications, test-controlled behaviour modes")
 
-    Rel(actor, web, "<interaction>", "<protocol>")
-    Rel(web, api, "<calls>")
-    Rel(api, db, "<reads/writes>", "<driver>")
-    Rel(api, ext, "<emits>", "<protocol>")
+    Rel(merchant, api, "Creates a payment, reads it by payment id", "gRPC, x-payflow-merchant-id metadata")
+    Rel(api, db, "Inserts payment and charge job in one transaction, reads scoped by merchant, applies final outcome conditionally", "pgx")
+    Rel(worker, db, "Claims a due charge job, records acceptance, reschedules or closes the job", "pgx")
+    Rel(worker, provider, "Delivers the charge request keyed by payment id", "HTTP/JSON")
+    Rel(provider, api, "Sends a provider notification with payment id and outcome", "HTTP/JSON")
 ```
 
 ## 6. Runtime view
