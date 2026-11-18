@@ -337,29 +337,36 @@ ADR files live under `docs/features/walking-payment-path/adr/NNNN-<title>.md`. P
 
 ## 10. Quality requirements
 
-<!-- 🎯 Why: the QUALITY TREE — take a goal from §1 and break it into concrete leaves: tests,
-     metrics, configs, drills. ⭐ Without §10, §1 is a manifesto. With §10 each declaration maps
-     to something PROVABLE.
-     📋 Write: per §1 goal — When / Then / How-verify. Numbers from spec §6 NFR VERBATIM (don't
-     round ≤250ms to ≤300ms — that's a critic F6 hit).
-     📌 e.g. «p95 ≤ 500 ms on a block update, verified by a 100 req/s load test». -->
+Each top-3 goal from §1 expanded into a full scenario, followed by two supporting scenarios that cover the remaining spec §6 NFR rows and §7 KPIs. Quoted numbers are verbatim from spec §6 / §7.
 
-Each top-3 goal from §1 expanded into a full scenario:
+**Timing sources for every scenario.** The mock provider records, per payment id, the arrival time of every delivery attempt (with the mode it was in), its charge count and the time it sent the success notification. Tests read these from its `/control` routes ([ADR-0007](adr/0007-control-the-mock-provider-through-test-only-http-control-endpoints.md); exact payload fixed by the `api` stage). The test client records the create acknowledgement and each read. All compose containers share the host clock.
 
-**QG-1. <quality attribute>**
-- **When:** <trigger condition>
-- **Then:** <expected behaviour with numbers from spec §6 NFR>
-- **How verify:** <test / chaos drill / load test / metric>
+**QG-1. Status integrity**
+- **When:** two final outcomes for the same processing payment arrive at the same time (possibly different outcomes); a provider notification arrives for a payment already in a final status; a success notification arrives before the worker has recorded the provider's acceptance; a final payment's charge job comes due.
+- **Then:** exactly one final outcome is applied, the first one recorded; every other notification is acknowledged, changes nothing and leaves a structured log entry with its reason; the late acceptance stores the provider reference and leaves the status unchanged; the charge job of a final payment is closed without delivery. "Final-status regressions: 0".
+- **How verify:** the spec's "invariant tests (AC-10, AC-12, AC-12b, AC-18)": integration tests on a Testcontainers PostgreSQL. (a) N goroutines apply different final outcomes to one payment at once and exactly one update reports a changed row, while the stored status equals that one. (b) The acceptance is recorded after a succeeded notification and the status stays succeeded. (c) A notification for a final payment leaves the row byte-identical. (d) A job whose payment is final is closed as skipped and the mock's attempt list for that payment stays empty.
 
-**QG-2. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
+**QG-2. Charge-once under retries; an outage never loses a payment**
+- **When:** the charge request cannot get through for at least three retry intervals, in each of AC-13's three ways (mock modes `drop` → connection fails, `unavailable` → provider internal failure, `hang` → no reply within the 2 s provider timeout), and the mock is then switched back to `notify`; separately, a charge request the provider has already accepted is delivered again.
+- **Then:** the payment stays processing throughout, the merchant's reads never show a failure, and it reaches succeeded once the provider is back. Retries follow the "fixed 2 s delay between deliveries of the same charge request, no attempt cap (cap = step 8)", measured from the end of one attempt to the start of the next (in `hang` mode an attempt ends at the provider timeout, so arrivals at the mock are about 4 s apart). Every attempt carries the same payment id, so a retry is never a new charge request. "Charges per payment at provider: at most 1".
+- **How verify:** the spec's "outage test (AC-13), provider down ≥ 3 intervals", run once per mode on the compose stack: the mock's attempt list shows ≥ 3 failed attempts, each separated from the previous attempt's end by ≥ 2 s (the upper tolerance is set by the `plan-tests` stage), then one accepted attempt, and a final read shows succeeded. For AC-14 the test makes the worker deliver again after an acceptance and reads the mock's charge count: 1, with the same provider reference returned both times and stored once.
 
-**QG-3. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
+**QG-3. End-to-end timeliness**
+- **When:** on the compose stack with the mock in its default `notify` mode, after the readiness wait in §7, a Merchant creates a valid payment and polls it by id.
+- **Then:** "Charge request first delivery attempt ≤ 1 s after create acknowledgement"; "Mock provider success notification (default mode) sent ≤ 1 s after acceptance"; "Create → succeeded ≤ 5 s from create acknowledgement, on every run".
+- **How verify:** the end-to-end test in CI compares the test's create-acknowledgement time with the mock's first-attempt arrival time and notification send time, and the time of the first read showing succeeded. KPI: "20 of 20 consecutive CI runs green within 2 weeks of merge", each within 5 s.
+
+**QG-4. Merchant API latency** (supporting)
+- **When:** on the local compose stack, one merchant issues 100 sequential creates, then 100 reads by id.
+- **Then:** "Create acknowledged, p95 ≤ 200 ms"; "Read by id, p95 ≤ 100 ms".
+- **How verify:** the spec's "integration test: 100 sequential creates, local stack" and "same test, 100 reads": the test records each call's client-side latency, computes p95 and fails when a threshold is exceeded.
+
+**QG-5. Merchant isolation** (supporting)
+- **When:** merchant A reads a payment of merchant B, a well-formed id that matches no payment, and a malformed id; a request arrives with no merchant identifier or an unknown one.
+- **Then:** the three reads get byte-identical answers: same status code, same `PAYMENT_NOT_FOUND` reason, same message. The unidentified request is refused with `MERCHANT_UNKNOWN`, and nothing is recorded or revealed (AC-05, AC-06, AC-08).
+- **How verify:** integration test with two pre-provisioned merchants comparing the three serialized error answers for equality, plus a row count before and after the refused requests.
+
+**KPI check — no payment left behind.** At the end of every end-to-end run the suite counts the payments it created that are still processing, excluding those that scenarios deliberately leave processing (marked by a dedicated test merchant or order-id prefix chosen by `plan-tests`). The count must be 0 ("Payments left in processing after the end-to-end suite … target: 0 on every CI run").
 
 ## 11. Risks and technical debt
 
