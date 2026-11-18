@@ -2,7 +2,7 @@
 status: Draft
 owner: "Ksym Owly"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-11-17"
+updated_at: "2026-11-18"
 feature_size: "M"
 target_surfaces: [backend-service, worker]  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
@@ -300,21 +300,24 @@ The step runs only on the developer's machine and in CI, using the existing `doc
 
 ## 8. Crosscutting concepts
 
-<!-- 🎯 Why: CROSS-CUTTING PATTERNS spanning several modules: logging, errors, authorization, ID
-     strategy, events, caching. ⭐ The second-densest section. A pattern inside one module is NOT
-     here; a project-wide convention belongs in the convention file.
-     📋 Write: a table — concept / convention / where defined. One row per concept.
-     📌 e.g. «sortable time-based IDs generated in the app layer» as a default from the convention file. -->
+The repo's conventions apply unchanged ([`CLAUDE.md`](../../../CLAUDE.md), [`docs/architecture-map.md`](../../architecture-map.md) §Conventions); the rows below add what this feature defines on top of them.
 
 | Concept | Convention | Where defined |
 |---|---|---|
-| Logging | <e.g. structured, fields `module=<name>`> | <convention file §X or here> |
-| Authentication | <e.g. token-based via middleware> | <convention file §X> |
-| Error handling | <e.g. domain sentinel → ports error mapping → JSON> | <convention file §X> |
-| ID strategy | <e.g. sortable time-based ID in the app layer> | <convention file §X> |
-| Internationalisation | <e.g. N/A, single language> | — |
-| Observability | <e.g. tracing on the request boundary> | — |
-| Events | <module-specific patterns, if any> | <here> |
+| Logging | `slog` JSON to stdout, one entry per event. Fields `payment_id`, `merchant_id`, `job_id`, `provider_reference` where known, plus `event`, `reason`, `attempt`, `class`. Amount, currency and order id are logged too, on create and on delivery attempts (Owner's choice for easier debugging; the exposure is a §11 risk). Every ignored notification and every skipped or refused charge job logs its reason (AC-11, AC-12, AC-17, AC-18). | CLAUDE.md §Config and logging; here |
+| Authentication | Merchant: identifier in gRPC metadata `x-payflow-merchant-id`, resolved by a unary server interceptor in `internal/grpcapi` against `internal/merchant`; missing or unknown → refused before any handler runs, nothing recorded ([ADR-0002](adr/0002-carry-merchant-identity-in-grpc-metadata-resolved-by-an-interceptor.md)). Provider notifications: none until step 6. Mock `/control` routes: none (loopback only). | ADR-0002; §2 |
+| Authorization / tenant scoping | Every merchant-facing query is filtered by the merchant id taken from the request context, never from the message. A payment of another merchant, a payment that does not exist and a malformed payment id all get the identical not-found answer (AC-06, AC-08). The provider-notification path is not merchant-facing and is keyed by payment id alone. | repo ADR-0003; here |
+| Error handling | Domain sentinels, wrapped with `%w`, translated only in `internal/grpcapi` into a gRPC status plus `google.rpc.ErrorInfo` with a stable reason. Invalid input → `INVALID_ARGUMENT`, reason `INVALID_PAYMENT`, plus `google.rpc.BadRequest` with one field violation per invalid field (AC-04b). Not found / foreign / malformed id → `NOT_FOUND`, reason `PAYMENT_NOT_FOUND`, identical text. Missing or unknown merchant → `UNAUTHENTICATED`, reason `MERCHANT_UNKNOWN`. Payment and charge job could not be recorded → `UNAVAILABLE`, reason `TRY_AGAIN` (AC-15). Anything else → `INTERNAL`. Reasons are contract: later steps may add reasons, never rename or repurpose one. The HTTP notification intake answers 2xx once the effect is recorded or the notification is deliberately ignored, and 5xx when the effect could not be recorded (AC-09b). | repo ADR-0004; here |
+| Validation | `internal/payment` validates all fields and returns every violation at once. Amount is an `int64` count of minor units, 1 … 99 999 999 999. Currency is a plain string, exactly `UAH`, `USD` or `EUR` ([ADR-0009](adr/0009-accept-the-currency-as-a-plain-string-validated-against-the-supported-set.md)). Order id must be non-empty, not only whitespace (`unicode.IsSpace`), at most 64 characters counted as Unicode code points (`utf8.RuneCountInString`, the same count as PostgreSQL's `char_length`), and is stored exactly as sent. CHECK constraints mirror each rule, and status is limited to the five values. | repo ADR-0003; ADR-0009; here |
+| Status transitions | A final status is applied only by the payment repository's conditional update guarded by `processing`; the provider reference only by its "set if empty" update. No other code writes these columns. | [ADR-0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md) |
+| ID strategy | UUIDv7 generated in Go (`uuid.NewV7()`) for payments and jobs, stored as `uuid`. The provider reference is the provider's opaque text. | repo ADR-0003 |
+| Time | Database time is authoritative: `created_at`, `updated_at` and a job's next-attempt time are computed in SQL (`now()`, `now() + retry delay`), so a skewed worker clock cannot shift retries. | here |
+| Transactions | Create = one `postgres.WithTx` (payment + charge job). Worker = one transaction per attempt, holding the job row lock across the provider call ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md)). Applying an outcome = one statement, no explicit transaction. | here |
+| Configuration | `PAYFLOW_*` env vars, validated at start-up, fail fast. New keys are listed in §7. | `internal/config`; §7 |
+| Internationalisation | N/A — English error messages and logs. | — |
+| Observability | Logs only; metrics and tracing are roadmap "Advanced". | §7 |
+| Events | N/A — no event bus; the jobs table is the only asynchronous hand-off between binaries ([ADR-0003](adr/0003-queue-charge-requests-in-a-generic-jobs-table-unique-per-kind-and-payment.md)). | — |
+| Rate limiting | N/A — out of scope per the roadmap (spec §6.1 abuse cases). | — |
 
 ## 9. Architecture decisions
 
