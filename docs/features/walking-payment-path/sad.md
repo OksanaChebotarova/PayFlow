@@ -321,17 +321,19 @@ The repo's conventions apply unchanged ([`CLAUDE.md`](../../../CLAUDE.md), [`doc
 
 ## 9. Architecture decisions
 
-<!-- 🎯 Why: the REVERSE INDEX onto the adr/ folder. `ls adr/` gives the files; §9 gives the
-     semantics — why they exist, which SAD section they attach to, what status.
-     📋 Write: a 4-column table, one row per ADR. Mixed status is fine.
-     📌 e.g. «0001 | Store content as a table of typed blocks | Accepted | §4». -->
-
 | # | Title | Status | Section |
 |---|---|---|---|
-| <NNNN> | <imperative — e.g. "Use a sliding-window counter for rate limiting"> | Accepted | §<N> |
-| <NNNN> | <imperative — e.g. "Co-locate the worker in the API process"> | Accepted | §<N> |
+| [0001](adr/0001-keep-the-mock-provider-outside-payflow-behind-the-provider-http-contract.md) | Keep the mock provider outside PayFlow, behind the provider HTTP contract | Accepted | §3 |
+| [0002](adr/0002-carry-merchant-identity-in-grpc-metadata-resolved-by-an-interceptor.md) | Carry merchant identity in gRPC metadata, resolved by a server interceptor | Accepted | §4 |
+| [0003](adr/0003-queue-charge-requests-in-a-generic-jobs-table-unique-per-kind-and-payment.md) | Queue charge requests in a generic jobs table, unique per kind and payment | Accepted | §4 |
+| [0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md) | Claim jobs by short polling, with a row lock held across the provider call | Accepted | §4 |
+| [0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md) | Apply final outcomes with one conditional update guarded by `processing` | Accepted | §4 |
+| [0006](adr/0006-use-the-payment-id-as-the-provider-deduplication-and-correlation-key.md) | Use the payment id as the provider's deduplication and correlation key | Accepted | §4 |
+| [0007](adr/0007-control-the-mock-provider-through-test-only-http-control-endpoints.md) | Control the mock provider through test-only HTTP control endpoints | Accepted | §5 |
+| [0008](adr/0008-run-end-to-end-tests-against-the-docker-compose-stack.md) | Run end-to-end tests against the docker compose stack | Accepted | §7 |
+| [0009](adr/0009-accept-the-currency-as-a-plain-string-validated-against-the-supported-set.md) | Accept the currency as a plain string validated against the supported set | Accepted | §8 |
 
-ADR files live under `docs/features/<slug>/adr/NNNN-<title>.md`.
+ADR files live under `docs/features/walking-payment-path/adr/NNNN-<title>.md`. Project-wide decisions this feature builds on are the repo ADRs in [`docs/adr/`](../../adr/) (0001 Go + PostgreSQL, 0002 package-by-domain with three binaries, 0003 invariants in PostgreSQL, 0004 gRPC for merchants + HTTP for webhooks).
 
 ## 10. Quality requirements
 
