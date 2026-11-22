@@ -398,13 +398,24 @@ Each top-3 goal from §1 expanded into a full scenario, followed by two supporti
 
 ## 12. Glossary
 
-<!-- 🎯 Why: ⭐ the DOMAIN GLOSSARY that ends arguments a year later («checkpoint — weekly or
-     biweekly? quarter — calendar or fiscal?»).
-     📋 Write: a term / meaning table. Business + technical terms mixed.
-     📌 e.g. «Lesson | a unit inside a course made of blocks (text, video)». -->
+Terms from the project glossary ([`CONTEXT.md`](../../../CONTEXT.md)) are used verbatim. Terms marked *(new)* were introduced by this design and are not in `CONTEXT.md` yet — candidates for a `/sdd:glossary walking-payment-path` follow-up.
 
 | Term | Meaning |
 |---|---|
-| <e.g. domain object A> | <its meaning in this domain> |
-| <e.g. domain object B> | <its meaning> |
-| <e.g. domain invariant name> | <the rule, in plain language> |
+| Merchant | A business client of PayFlow that asks to collect payments for its orders and reads their outcome. Not the payer. |
+| Payment | PayFlow's record of one merchant request to collect an amount in a currency for one order, carrying its payment status. Not money and not a charge request. |
+| Payment status | processing, succeeded, declined, failed or unknown. All five are part of the contract from this step; only step 7 produces unknown. |
+| Final status | succeeded, declined or failed; once reached it never changes. Not unknown. |
+| Order id | The merchant's own identifier of the order a payment pays for. Not the payment id. |
+| Charge request | PayFlow's request asking the Provider to take a payment's amount, keyed by the payment id; a retry delivers the same charge request again. Stored as a job of kind `charge` (ADR-0003). |
+| Provider | The external payment service that moves money; played by the mock provider. Not PayFlow. |
+| Provider notification | The Provider's asynchronous message reporting a charge outcome for a payment id; the first final result recorded wins. Not the Provider's immediate reply to a charge request. |
+| Provider reference | The Provider's own identifier for a charge, kept for later lookups; recorded once and never replaced. Not the payment id and not used for correlation (ADR-0006). |
+| Job *(new)* | A row in the `jobs` table: one unit of background work for one payment, unique per kind and payment. In this step the only kind is `charge`. |
+| Acceptance *(new)* | The Provider's immediate positive reply to a charge request, carrying the provider reference. Not an outcome: the payment stays processing until a provider notification arrives. |
+| Delivery attempt *(new)* | One try by the worker to send a charge request, classified as retryable, refused or accepted (§6). |
+| Acknowledged notification *(new)* | A provider notification answered with a 2xx: its effect is recorded, or it was deliberately ignored and logged. A notification whose effect could not be recorded is not acknowledged. |
+| Mock mode *(new)* | The mock provider's behaviour switch: `notify` (default), `silent`, `unavailable`, `hang`, `drop` (ADR-0007). |
+| Merchant interceptor *(new)* | The gRPC server interceptor that turns the `x-payflow-merchant-id` metadata into the request's merchant, or refuses the request (ADR-0002). |
+| Pre-provisioned merchant *(new)* | A merchant that exists before any request, inserted by the seed fixture (ADR-0010). |
+
