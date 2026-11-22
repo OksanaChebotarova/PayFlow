@@ -46,7 +46,7 @@ The worker must notice a new charge request quickly and deliver it to the provid
 - Polling issues about five small indexed queries per second when idle.
 
 **Neutral**
-- The poll interval, retry delay and provider timeout are configuration (`PAYFLOW_WORKER_*`, §8), not code.
+- The poll interval, retry delay and provider timeout are configuration (`PAYFLOW_WORKER_POLL_INTERVAL`, `PAYFLOW_WORKER_RETRY_DELAY`, `PAYFLOW_PROVIDER_TIMEOUT` — SAD §7), not code.
 - Step 8 replaces the claim with a lease without changing job rows' meaning or the provider contract.
 
 ## Links

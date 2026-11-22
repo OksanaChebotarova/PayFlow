@@ -26,7 +26,7 @@ The mock provider's behaviour is part of this step's contract (spec §1). By def
 
 ## Considered options
 
-1. **Control endpoints on the mock binary** — a separate `/control` route group: set the behaviour mode (`notify` default, `silent`, `unavailable` → 5xx, `hang` → no reply until the client gives up, `drop` → connection closed without a reply) and read the charge count for a payment id; the default mode comes from configuration. Tests deliver notifications to PayFlow's intake themselves.
+1. **Control endpoints on the mock binary** — a separate `/control` route group: set the behaviour mode (`notify` default, `silent`, `unavailable` → 5xx, `hang` → no reply until the client gives up, `drop` → connection closed without a reply) and, for a payment id, read the charge count, every delivery attempt (arrival time and the mode it met) and the time the success notification was sent; the default mode comes from configuration. Tests deliver notifications to PayFlow's intake themselves.
 2. **Mock as an in-process Go library** — tests start `internal/mockprovider` with `httptest.Server` and drive it through Go methods; the binary exists only for the demo.
 
 ## Decision outcome
