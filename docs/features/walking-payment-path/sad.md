@@ -370,22 +370,31 @@ Each top-3 goal from §1 expanded into a full scenario, followed by two supporti
 
 ## 11. Risks and technical debt
 
-<!-- 🎯 Why: ⭐ collects EVERYTHING that can break — not only the technical. Without §11 risks get
-     discussed at standups and lost; debt lives only in the head of whoever accepted it.
-     📋 Write: a risk/debt table — severity — mitigation — owner. Accepted debt in its own block.
-     📌 The first risk is often a product risk, not a technical one. That's normal. -->
-
-<!-- Severity literals: Low / Medium / High for regular risks; "Open question" for rows created by
-     a Save-as-OQ resolution during the Socratic walk (see references/socratic.md). -->
+<!-- Severity literals: Low / Medium / High for regular risks; "Open question" for rows created by a Save-as-OQ resolution. No decision in this walk was saved as an open question. -->
 
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
-| <e.g. Worker lag may reach hours during a downstream outage> | Medium | <alert >10 min, on-call playbook, retry backoff> | <DevOps> |
-| <e.g. No event-schema versioning in v1> | Medium | <ADR-NNNN planned for v2, tolerate unknown fields> | <Backend> |
-| Open architectural decision: <decision-headline> | Open question | Resolve before <stage trigger or YYYY-MM-DD>; <inline rationale from the Save-as-OQ> | <owner> |
+| R1 — Unsigned provider-notification intake: anyone who can reach the api's HTTP port can mark a processing payment succeeded | High | Ports bound to `127.0.0.1` (§2, §7); final statuses cannot be overwritten (ADR-0005); a payment made final is never charged afterwards (AC-18). Closed by roadmap step 6 (authenticity, event dedupe, stale-event ordering) | Ksym Owly |
+| R2 — The merchant identifier is not a secret: a caller can act as any merchant whose id it knows | Medium | Loopback-only ports; the identifier lives only in metadata, so step 3 replaces the interceptor alone (ADR-0002) | Ksym Owly |
+| R3 — A provider notification lost while the api is down leaves the payment processing until step 7 (spec OQ-3, accepted) | Medium | End-to-end scenarios start only after readiness (§7); never stop the api mid-flow in the demo; step 7's status checks recover it | Ksym Owly |
+| R4 — A status `UPDATE` written without the `processing` predicate would bypass "first final wins" (QG-1) | Medium | Status and provider reference are written only by the payment repository's dedicated functions (§8); concurrency integration test (QG-1); a review checklist item | Ksym Owly |
+| R5 — End-to-end tests on the compose stack: image builds add minutes, and start-up jitter on CI threatens the 20/20 KPI and the 5 s budget (ADR-0008) | Medium | CI layer caching; readiness wait before timing; sequential scenarios; a separate build tag so `make test-integration` does not build images | Ksym Owly |
+| R6 — The p95 latency test (QG-4) is noisy on a shared CI runner | Low | 100 sequential calls after a warm-up; if it flakes, run it as its own CI job and track the trend | Ksym Owly |
+| R7 — The row lock held across the provider call ties up one pool connection per in-flight attempt; many workers facing a slow provider can exhaust the pool (ADR-0004) | Low | One worker replica; pool larger than the number of worker loops (§7); step 8 replaces the claim with a lease | Ksym Owly |
+| R8 — Retries have no cap: a permanent outage or a provider that keeps returning an unreadable 2xx retries forever | Low | Attempt count and class in every log entry (§7); step 8 adds capped back-off | Ksym Owly |
+| R9 — A charge request the provider refuses as invalid leaves its payment processing indefinitely | Low | The mock never refuses a well-formed request; the refusal is logged; step 7 decides the outcome | Ksym Owly |
+| R10 — Amount and order id are written to logs and CI artifacts (Owner's choice, §8); a merchant breaking the "no personal data in the order id" rule would leak it there | Low | Only synthetic test data while local-only; revisit before any non-local deployment | Ksym Owly |
+| R11 — The mock's charge records live in memory; restarting the mock mid-scenario invalidates the charge-once check (ADR-0001) | Low | Outages are simulated with modes, not restarts (ADR-0007); no restart policy for the mock in compose | Ksym Owly |
+| R12 — The mock's `/control` routes are unauthenticated | Low | Loopback-only port; the mock never runs outside the local stack | Ksym Owly |
+| R13 — Documentation drift: `docs/architecture-map.md` reflects `824ed15` and was hand-corrected in §3; `docs/roadmap.md` and `docs/spikes.md` still say `POST /payments` | Low | Run `/sdd:survey` after this step ships, and `/sdd:roadmap` to refresh the zones | Ksym Owly |
+| R14 — Spec OQ-2 (where pre-provisioned merchants come from) — resolved here | Low | Seed fixture applied by a compose `seed` service and by `internal/testutil`; table in a migration, rows not ([ADR-0010](adr/0010-provision-merchants-with-a-seed-fixture-not-a-migration.md)) | Ksym Owly |
 
 **Accepted debt (acceptable in v1, plan to fix later):**
-- <e.g. the entity is immutable / unversioned — OK for v1, may need audit versioning in v2>
+- Unauthenticated provider notifications (R1) — closed by roadmap step 6.
+- Non-secret merchant identifier (R2) — closed by roadmap step 3.
+- A lost notification or a refused charge leaves a payment processing (R3, R9) — closed by roadmap step 7.
+- Row lock held across the provider call and uncapped fixed-delay retries (R7, R8) — closed by roadmap step 8.
+- Commercial data in logs (R10) — tolerated while the stack is local-only.
 
 ## 12. Glossary
 
