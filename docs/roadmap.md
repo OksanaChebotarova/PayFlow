@@ -1,6 +1,6 @@
 ---
 status: living
-updated_at: "2026-11-10"
+updated_at: "2026-11-17"
 ---
 
 # Roadmap — PayFlow
@@ -19,9 +19,9 @@ A merchant sends a payment and gets exactly one answer with the correct final st
 
 | # | Step | Source | Size | Status |
 |---|---|---|:---:|---|
-| 1 | Repo skeleton — Go module, PostgreSQL in Compose, migrations, CI, Testcontainers helper; one test talks to a real database | `spikes.md` §Spikes S0 | S | idea |
-| 2 | Walking payment path — merchant creates a payment, a worker sends it to an always-succeeding mock, the webhook moves it to `succeeded` | `idea-brief.md` §7 Recommendation · `spikes.md` §Spikes S1 | M | idea |
-| 3 | Merchant isolation — API key per merchant (hashed), every query scoped by `merchant_id`; merchant A cannot see merchant B's payment | `spikes.md` §Spikes S2 | S | idea |
+| 1 | Repo skeleton — Go module, three binaries (api, worker, mockprovider), gRPC contract skeleton, PostgreSQL in Compose, goose migrations, CI, Testcontainers helper; one test talks to a real database → [`features/_scaffold/`](./features/_scaffold/) | `architecture-map.md` §Stack · `spikes.md` §Spikes S0 | S | spec'd |
+| 2 | Walking payment path — merchant creates a payment over gRPC, a worker sends it to an always-succeeding mock, the webhook moves it to `succeeded` → [`features/walking-payment-path/`](./features/walking-payment-path/) | `idea-brief.md` §7 Recommendation · `spikes.md` §Spikes S1 | M | spec'd |
+| 3 | Merchant isolation — API key per merchant (hashed) in gRPC request metadata, checked by a server interceptor; every query scoped by `merchant_id`; merchant A cannot see merchant B's payment | `spikes.md` §Spikes S2 | S | idea |
 | 4 | Idempotent payment creation — same key returns the same response, different params get 409, 50 concurrent requests make 1 payment | `spikes.md` §Spikes S3 | S | idea |
 | 5 | Duplicate-purchase guard — a second payment for the same `order_id` is refused while one is active, allowed after `failed` / `declined` | `spikes.md` §Spikes S4 | S | idea |
 | 6 | Hardened webhooks — duplicate, stale and badly-signed webhooks do not change state | `spikes.md` §Spikes S5 | M | idea |
@@ -62,6 +62,9 @@ Nothing right now — every step can be stated precisely. The open questions bel
 - Duplicate purchase guarded by a partial unique index on `(merchant_id, order_id)` over active statuses → [`docs/spikes.md`](./spikes.md)
 - Webhook ordering via state machine + event version in one conditional `UPDATE` → [`docs/spikes.md`](./spikes.md)
 - One hashed API key per merchant, every query scoped by `merchant_id` → [`docs/spikes.md`](./spikes.md)
+- Go + PostgreSQL; package-by-domain with three binaries (api, worker, mockprovider) → [`docs/adr/0001`](./adr/0001-build-on-go-and-postgresql.md) · [`docs/adr/0002`](./adr/0002-organize-code-by-domain-with-three-binaries.md)
+- Invariants live in PostgreSQL constraints, orchestration in Go; goose migrations with timestamped versions → [`docs/adr/0003`](./adr/0003-guard-invariants-in-postgres-and-orchestrate-in-go.md)
+- Merchant API over gRPC (`.proto` + buf), webhooks and health over HTTP via chi; idempotency-key transport left to step 4's design → [`docs/adr/0004`](./adr/0004-serve-merchants-over-grpc-and-webhooks-over-http.md)
 - Worker uses a lease (`locked_until`) rather than a row lock held across the provider call — ADR to be written in step 8 → [`docs/spikes.md`](./spikes.md)
 - Build order: walking skeleton first, then one invariant + its test per step; a green step is not reopened → [`docs/idea-brief.md`](./idea-brief.md) §6 Risks
 
@@ -85,15 +88,15 @@ flowchart LR
 
 ## Execution path
 
-No `docs/architecture-map.md` yet — every zone below is `(new)` and the waves are a first cut, to re-cut after `/sdd:survey`. Migrations use timestamped versions so parallel lanes never take the same number.
+Zones come from [`docs/architecture-map.md`](./architecture-map.md) (greenfield bootstrap): every path is `(new)` until the scaffold lands. Migrations use timestamped goose versions, so parallel lanes never take the same number.
 
 | Wave | Steps | Zone per step (why parallel-safe) | Unlocks |
 |:---:|---|---|---|
-| 1 | 1 | repo root, `migrations/`, `.github/` (new) | 2 |
-| 2 | 2 | `internal/payment/`, `internal/worker/`, `internal/webhook/`, `internal/provider/` (new) | 3, 6 |
-| 3 | 3 ∥ 6 | 3: `internal/merchant/` + HTTP auth middleware (new) · 6: `internal/webhook/` (new) — disjoint modules; both touch the payment repository lightly (scoping vs conditional update), small merge risk accepted | 4, 7 |
-| 4 | 4 ∥ 7 | 4: payment create path in `internal/payment/` (new) · 7: `internal/provider/` mock + status-check job (new) — disjoint | 5, 8 |
-| 5 | 5 ∥ 8 | 5: payment create path + index migration (new) · 8: `internal/worker/` runtime (new) — disjoint | 9 |
+| 1 | 1 | repo root, `cmd/`, `api/proto/`, `gen/`, `internal/config/`, `internal/platform/postgres/`, `internal/testutil/`, `migrations/`, `.github/` (new) | 2 |
+| 2 | 2 | `internal/payment/`, `internal/worker/`, `internal/webhook/`, `internal/provider/`, `internal/mockprovider/`, `internal/grpcapi/`, `internal/httpapi/`, `api/proto/payflow/v1/` (new) | 3, 6 |
+| 3 | 3 ∥ 6 | 3: `internal/merchant/` + auth interceptor in `internal/grpcapi/` (new) · 6: `internal/webhook/` + `internal/httpapi/` (new) — disjoint modules; both touch `internal/payment/repository.go` lightly (scoping vs conditional update), small merge risk accepted | 4, 7 |
+| 4 | 4 ∥ 7 | 4: create path in `internal/payment/` + `internal/grpcapi/` (new) · 7: `internal/mockprovider/`, `internal/provider/`, status checks in `internal/worker/` (new) — disjoint; both may edit `api/proto/payflow/v1/`: whichever merges second re-runs `buf generate` instead of hand-merging `gen/` | 5, 8 |
+| 5 | 5 ∥ 8 | 5: create path in `internal/payment/` + index migration (new) · 8: `internal/worker/` runtime (new) — disjoint | 9 |
 | 6 | 9 | `test/e2e/` (new) | 10 |
 | 7 | 10 | `Makefile`, `README.md`, `docs/` (new) | — |
 
