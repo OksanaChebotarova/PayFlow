@@ -9,7 +9,7 @@ files_hint: ["test/e2e/outage_test.go"]
 owner: "Ksym Owly"
 estimate: "S"
 context_budget: "S"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.
