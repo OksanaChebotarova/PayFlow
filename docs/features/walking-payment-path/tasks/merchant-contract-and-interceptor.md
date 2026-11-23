@@ -9,7 +9,7 @@ files_hint: ["api/proto/payflow/v1/payment_service.proto", "gen/payflow/v1/", "i
 owner: "Ksym Owly"
 estimate: "M"
 context_budget: "M"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.

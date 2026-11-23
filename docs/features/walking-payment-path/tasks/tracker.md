@@ -10,7 +10,7 @@
 | T3 | Define the payment domain types, five statuses, sentinels and all-violations validation | domain | Ksym Owly | S | — | done |
 | T4 | Implement payment Create (payment + charge job in one transaction) and merchant-scoped Get | app | Ksym Owly | M | T2, T3 | done |
 | T5 | Add the conditional final-outcome update and the set-if-empty provider-reference update | infra | Ksym Owly | M | T4 | todo |
-| T6 | Promote the PaymentService proto, add merchant lookup and the merchant interceptor | ports | Ksym Owly | M | T2 | todo |
+| T6 | Promote the PaymentService proto, add merchant lookup and the merchant interceptor | ports | Ksym Owly | M | T2 | done |
 | T7 | Implement the CreatePayment RPC with INVALID_PAYMENT field violations and TRY_AGAIN | ports | Ksym Owly | M | T4, T6 | todo |
 | T8 | Implement the GetPayment RPC with a byte-identical PAYMENT_NOT_FOUND answer | ports | Ksym Owly | S | T4, T6 | todo |
 | T9 | Build the webhook package: parse a provider notification, apply or ignore it with a logged reason | app | Ksym Owly | S | T5 | todo |

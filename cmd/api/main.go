@@ -19,6 +19,7 @@ import (
 	"github.com/OksanaChebotarova/PayFlow/internal/config"
 	"github.com/OksanaChebotarova/PayFlow/internal/grpcapi"
 	"github.com/OksanaChebotarova/PayFlow/internal/httpapi"
+	"github.com/OksanaChebotarova/PayFlow/internal/merchant"
 	"github.com/OksanaChebotarova/PayFlow/internal/platform/postgres"
 )
 
@@ -53,7 +54,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen grpc %s: %w", cfg.GRPCAddr, err)
 	}
-	grpcSrv := grpcapi.NewServer()
+	grpcSrv := grpcapi.NewServer(grpcapi.Deps{Merchants: merchant.NewRepository(pool)})
 	httpSrv := &http.Server{Addr: cfg.HTTPAddr, Handler: httpapi.NewRouter(), ReadHeaderTimeout: 5 * time.Second}
 
 	logger.Info("api started", "grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr)

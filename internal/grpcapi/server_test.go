@@ -13,7 +13,7 @@ import (
 
 func TestHealthCheckServing(t *testing.T) {
 	lis := bufconn.Listen(1 << 20)
-	srv := NewServer()
+	srv := NewServer(Deps{Merchants: &fakeMerchants{}})
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 

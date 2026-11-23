@@ -12,11 +12,17 @@ import (
 	payflowv1 "github.com/OksanaChebotarova/PayFlow/gen/payflow/v1"
 )
 
-// NewServer builds the gRPC server with the PaymentService, the standard
-// health service (reporting SERVING for "" and payflow.v1.PaymentService) and
-// server reflection for grpcurl-style tooling.
-func NewServer() *grpc.Server {
-	srv := grpc.NewServer()
+// Deps are the domain services the gRPC server calls.
+type Deps struct {
+	Merchants MerchantLookup
+}
+
+// NewServer builds the gRPC server with the PaymentService behind the
+// merchant interceptor, the standard health service (reporting SERVING for
+// "" and payflow.v1.PaymentService) and server reflection for grpcurl-style
+// tooling.
+func NewServer(deps Deps) *grpc.Server {
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(merchantInterceptor(deps.Merchants)))
 
 	payflowv1.RegisterPaymentServiceServer(srv, &paymentServer{})
 
@@ -29,8 +35,8 @@ func NewServer() *grpc.Server {
 	return srv
 }
 
-// paymentServer implements payflow.v1.PaymentService. RPCs are added per
-// roadmap step; until then every call answers Unimplemented.
+// paymentServer implements payflow.v1.PaymentService. RPCs not yet
+// implemented answer Unimplemented.
 type paymentServer struct {
 	payflowv1.UnimplementedPaymentServiceServer
 }

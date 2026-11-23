@@ -7,7 +7,10 @@
 package payflowv1
 
 import (
+	context "context"
 	grpc "google.golang.org/grpc"
+	codes "google.golang.org/grpc/codes"
+	status "google.golang.org/grpc/status"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -15,14 +18,69 @@ import (
 // Requires gRPC-Go v1.64.0 or later.
 const _ = grpc.SupportPackageIsVersion9
 
+const (
+	PaymentService_CreatePayment_FullMethodName = "/payflow.v1.PaymentService/CreatePayment"
+	PaymentService_GetPayment_FullMethodName    = "/payflow.v1.PaymentService/GetPayment"
+)
+
 // PaymentServiceClient is the client API for PaymentService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// PaymentService is the merchant-facing API. It has no RPCs yet: the first
-// one (CreatePayment) arrives with roadmap step 2. Liveness is served by the
+// PaymentService is the merchant-facing API. Liveness is served by the
 // standard grpc.health.v1.Health service registered next to it.
+//
+// Merchant identity (ADR-0002, feature walking-payment-path):
+//
+//	Every call MUST carry the gRPC metadata entry
+//	  x-payflow-merchant-id: <merchant id, a UUID>
+//	A unary server interceptor resolves it against the pre-provisioned
+//	merchants before any handler runs. It is never a message field, so
+//	roadmap step 3 replaces only the interceptor (API key in `authorization`
+//	metadata) without changing these messages. The identifier is not a secret
+//	in this step (accepted debt, local-only stack).
+//
+// Errors (repo ADR-0004, SAD §8): a gRPC status plus google.rpc.ErrorInfo with
+// domain "payflow" and a stable `reason`. Reasons are contract: later steps
+// may add reasons, never rename or repurpose one.
+//
+//	code              reason             when
+//	----------------  -----------------  ----------------------------------------
+//	UNAUTHENTICATED   MERCHANT_UNKNOWN   metadata entry missing, not a UUID, or
+//	                                     matching no merchant (AC-05); nothing is
+//	                                     recorded and nothing is revealed
+//	INVALID_ARGUMENT  INVALID_PAYMENT    CreatePayment with one or more invalid
+//	                                     fields; google.rpc.BadRequest carries one
+//	                                     field violation per invalid field (AC-04b)
+//	NOT_FOUND         PAYMENT_NOT_FOUND  GetPayment for a malformed id, an unknown
+//	                                     id or another merchant's payment; the
+//	                                     three answers are byte-identical
+//	                                     (AC-06, AC-08)
+//	UNAVAILABLE       TRY_AGAIN          the payment and its charge request could
+//	                                     not be recorded together; nothing was
+//	                                     created, the call may be retried (AC-15)
+//	INTERNAL          (none)             anything else
 type PaymentServiceClient interface {
+	// CreatePayment records a new payment in status PROCESSING together with
+	// exactly one pending charge request, and answers at once without waiting
+	// for the provider (US-01, AC-01). The charge outcome arrives later; read it
+	// with GetPayment.
+	//
+	// Validation collects every violation in one answer (AC-04b). Field
+	// violations use these `field` paths and descriptions:
+	//
+	//	amount   "amount must be a whole number of minor units from 1 to 99999999999"  (AC-02)
+	//	currency "currency must be one of UAH, USD, EUR"                                (AC-03)
+	//	order_id "order id is required and may be at most 64 characters"               (AC-04)
+	//
+	// Not idempotent in this step: a repeated call creates another payment.
+	// Idempotent creation and the duplicate-order guard are roadmap steps 4-5.
+	CreatePayment(ctx context.Context, in *CreatePaymentRequest, opts ...grpc.CallOption) (*CreatePaymentResponse, error)
+	// GetPayment reads one of the calling merchant's payments by its id
+	// (US-02, AC-07). The status is PROCESSING while the charge is under way and
+	// the final status once one is recorded. A malformed id is answered as
+	// NOT_FOUND, never INVALID_ARGUMENT, so ids cannot be probed (AC-08).
+	GetPayment(ctx context.Context, in *GetPaymentRequest, opts ...grpc.CallOption) (*GetPaymentResponse, error)
 }
 
 type paymentServiceClient struct {
@@ -33,14 +91,84 @@ func NewPaymentServiceClient(cc grpc.ClientConnInterface) PaymentServiceClient {
 	return &paymentServiceClient{cc}
 }
 
+func (c *paymentServiceClient) CreatePayment(ctx context.Context, in *CreatePaymentRequest, opts ...grpc.CallOption) (*CreatePaymentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreatePaymentResponse)
+	err := c.cc.Invoke(ctx, PaymentService_CreatePayment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentServiceClient) GetPayment(ctx context.Context, in *GetPaymentRequest, opts ...grpc.CallOption) (*GetPaymentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPaymentResponse)
+	err := c.cc.Invoke(ctx, PaymentService_GetPayment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaymentServiceServer is the server API for PaymentService service.
 // All implementations must embed UnimplementedPaymentServiceServer
 // for forward compatibility.
 //
-// PaymentService is the merchant-facing API. It has no RPCs yet: the first
-// one (CreatePayment) arrives with roadmap step 2. Liveness is served by the
+// PaymentService is the merchant-facing API. Liveness is served by the
 // standard grpc.health.v1.Health service registered next to it.
+//
+// Merchant identity (ADR-0002, feature walking-payment-path):
+//
+//	Every call MUST carry the gRPC metadata entry
+//	  x-payflow-merchant-id: <merchant id, a UUID>
+//	A unary server interceptor resolves it against the pre-provisioned
+//	merchants before any handler runs. It is never a message field, so
+//	roadmap step 3 replaces only the interceptor (API key in `authorization`
+//	metadata) without changing these messages. The identifier is not a secret
+//	in this step (accepted debt, local-only stack).
+//
+// Errors (repo ADR-0004, SAD §8): a gRPC status plus google.rpc.ErrorInfo with
+// domain "payflow" and a stable `reason`. Reasons are contract: later steps
+// may add reasons, never rename or repurpose one.
+//
+//	code              reason             when
+//	----------------  -----------------  ----------------------------------------
+//	UNAUTHENTICATED   MERCHANT_UNKNOWN   metadata entry missing, not a UUID, or
+//	                                     matching no merchant (AC-05); nothing is
+//	                                     recorded and nothing is revealed
+//	INVALID_ARGUMENT  INVALID_PAYMENT    CreatePayment with one or more invalid
+//	                                     fields; google.rpc.BadRequest carries one
+//	                                     field violation per invalid field (AC-04b)
+//	NOT_FOUND         PAYMENT_NOT_FOUND  GetPayment for a malformed id, an unknown
+//	                                     id or another merchant's payment; the
+//	                                     three answers are byte-identical
+//	                                     (AC-06, AC-08)
+//	UNAVAILABLE       TRY_AGAIN          the payment and its charge request could
+//	                                     not be recorded together; nothing was
+//	                                     created, the call may be retried (AC-15)
+//	INTERNAL          (none)             anything else
 type PaymentServiceServer interface {
+	// CreatePayment records a new payment in status PROCESSING together with
+	// exactly one pending charge request, and answers at once without waiting
+	// for the provider (US-01, AC-01). The charge outcome arrives later; read it
+	// with GetPayment.
+	//
+	// Validation collects every violation in one answer (AC-04b). Field
+	// violations use these `field` paths and descriptions:
+	//
+	//	amount   "amount must be a whole number of minor units from 1 to 99999999999"  (AC-02)
+	//	currency "currency must be one of UAH, USD, EUR"                                (AC-03)
+	//	order_id "order id is required and may be at most 64 characters"               (AC-04)
+	//
+	// Not idempotent in this step: a repeated call creates another payment.
+	// Idempotent creation and the duplicate-order guard are roadmap steps 4-5.
+	CreatePayment(context.Context, *CreatePaymentRequest) (*CreatePaymentResponse, error)
+	// GetPayment reads one of the calling merchant's payments by its id
+	// (US-02, AC-07). The status is PROCESSING while the charge is under way and
+	// the final status once one is recorded. A malformed id is answered as
+	// NOT_FOUND, never INVALID_ARGUMENT, so ids cannot be probed (AC-08).
+	GetPayment(context.Context, *GetPaymentRequest) (*GetPaymentResponse, error)
 	mustEmbedUnimplementedPaymentServiceServer()
 }
 
@@ -51,6 +179,12 @@ type PaymentServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPaymentServiceServer struct{}
 
+func (UnimplementedPaymentServiceServer) CreatePayment(context.Context, *CreatePaymentRequest) (*CreatePaymentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePayment not implemented")
+}
+func (UnimplementedPaymentServiceServer) GetPayment(context.Context, *GetPaymentRequest) (*GetPaymentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPayment not implemented")
+}
 func (UnimplementedPaymentServiceServer) mustEmbedUnimplementedPaymentServiceServer() {}
 func (UnimplementedPaymentServiceServer) testEmbeddedByValue()                        {}
 
@@ -72,13 +206,58 @@ func RegisterPaymentServiceServer(s grpc.ServiceRegistrar, srv PaymentServiceSer
 	s.RegisterService(&PaymentService_ServiceDesc, srv)
 }
 
+func _PaymentService_CreatePayment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePaymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).CreatePayment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_CreatePayment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).CreatePayment(ctx, req.(*CreatePaymentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaymentService_GetPayment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPaymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).GetPayment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_GetPayment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).GetPayment(ctx, req.(*GetPaymentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaymentService_ServiceDesc is the grpc.ServiceDesc for PaymentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var PaymentService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "payflow.v1.PaymentService",
 	HandlerType: (*PaymentServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
-	Streams:     []grpc.StreamDesc{},
-	Metadata:    "payflow/v1/payment_service.proto",
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreatePayment",
+			Handler:    _PaymentService_CreatePayment_Handler,
+		},
+		{
+			MethodName: "GetPayment",
+			Handler:    _PaymentService_GetPayment_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "payflow/v1/payment_service.proto",
 }
