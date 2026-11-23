@@ -1,6 +1,6 @@
-// Package httpapi is the HTTP transport of the api binary: provider webhook
-// intake (added with roadmap step 2) and the liveness endpoint. It answers
-// with plain HTTP status codes.
+// Package httpapi is the HTTP transport of the api binary: the provider
+// notification intake and the liveness endpoint. It answers with plain HTTP
+// status codes.
 package httpapi
 
 import (
@@ -10,11 +10,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// NewRouter builds the api binary's HTTP handler.
-func NewRouter() http.Handler {
+// NewRouter builds the api binary's HTTP handler: the provider
+// notification intake and the liveness probe.
+func NewRouter(notifications NotificationHandler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Get("/healthz", Healthz)
+	r.Post("/v1/provider-notifications", providerNotifications(notifications))
 	return r
 }
 

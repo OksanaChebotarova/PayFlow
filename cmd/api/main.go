@@ -22,6 +22,7 @@ import (
 	"github.com/OksanaChebotarova/PayFlow/internal/merchant"
 	"github.com/OksanaChebotarova/PayFlow/internal/payment"
 	"github.com/OksanaChebotarova/PayFlow/internal/platform/postgres"
+	"github.com/OksanaChebotarova/PayFlow/internal/webhook"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -55,11 +56,16 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen grpc %s: %w", cfg.GRPCAddr, err)
 	}
+	payments := payment.NewService(payment.NewRepository(pool), logger)
 	grpcSrv := grpcapi.NewServer(grpcapi.Deps{
 		Merchants: merchant.NewRepository(pool),
-		Payments:  payment.NewService(payment.NewRepository(pool), logger),
+		Payments:  payments,
 	})
-	httpSrv := &http.Server{Addr: cfg.HTTPAddr, Handler: httpapi.NewRouter(), ReadHeaderTimeout: 5 * time.Second}
+	httpSrv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpapi.NewRouter(webhook.NewService(payments, logger)),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
 	logger.Info("api started", "grpc_addr", cfg.GRPCAddr, "http_addr", cfg.HTTPAddr)
 

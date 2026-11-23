@@ -14,7 +14,7 @@
 | T7 | Implement the CreatePayment RPC with INVALID_PAYMENT field violations and TRY_AGAIN | ports | Ksym Owly | M | T4, T6 | done |
 | T8 | Implement the GetPayment RPC with a byte-identical PAYMENT_NOT_FOUND answer | ports | Ksym Owly | S | T4, T6 | done |
 | T9 | Build the webhook package: parse a provider notification, apply or ignore it with a logged reason | app | Ksym Owly | S | T5 | done |
-| T10 | Serve POST /v1/provider-notifications: 204 when recorded or ignored, 503 when not recorded | ports | Ksym Owly | S | T9 | todo |
+| T10 | Serve POST /v1/provider-notifications: 204 when recorded or ignored, 503 when not recorded | ports | Ksym Owly | S | T9 | done |
 | T11 | Write the provider HTTP client that classifies a charge attempt as accepted, retryable or refused | infra | Ksym Owly | S | — | done |
 | T12 | Write the worker's jobs SQL: claim with SKIP LOCKED, reschedule after the fixed delay, close | infra | Ksym Owly | S | T2 | done |
 | T13 | Build the worker loop: skip final payments, deliver, record acceptance, retry after the fixed delay | app | Ksym Owly | M | T5, T11, T12 | todo |
