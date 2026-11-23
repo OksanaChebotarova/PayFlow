@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/OksanaChebotarova/PayFlow/internal/platform/postgres"
@@ -82,5 +84,87 @@ func mustExec(t *testing.T, db *Postgres, sql string) {
 	t.Helper()
 	if _, err := db.Pool.Exec(context.Background(), sql); err != nil {
 		t.Fatalf("exec %q: %v", sql, err)
+	}
+}
+
+// TestFixtures proves every integration DB holds exactly the two seed
+// merchants, the seed is idempotent, and the row builders' defaults round-trip.
+func TestFixtures(t *testing.T) {
+	db := NewPostgres(t)
+	ctx := context.Background()
+
+	countMerchants := func() int {
+		t.Helper()
+		var n int
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM merchants WHERE id IN ($1, $2)`, MerchantA, MerchantB).Scan(&n); err != nil {
+			t.Fatalf("count merchants: %v", err)
+		}
+		return n
+	}
+	if n := countMerchants(); n != 2 {
+		t.Fatalf("seed merchants after NewPostgres = %d, want 2", n)
+	}
+	SeedMerchants(t, db.Pool)
+	var total int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM merchants`).Scan(&total); err != nil || total != 2 {
+		t.Fatalf("merchants after second seed = %d (%v), want 2", total, err)
+	}
+
+	p := InsertPayment(t, db.Pool, PaymentFixture{})
+	var (
+		merchant          uuid.UUID
+		amount            int64
+		currency, orderID string
+		status            string
+		providerReference *string
+	)
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT merchant_id, amount, currency, order_id, status, provider_reference FROM payments WHERE id = $1`, p).
+		Scan(&merchant, &amount, &currency, &orderID, &status, &providerReference); err != nil {
+		t.Fatalf("read payment: %v", err)
+	}
+	if merchant != MerchantA || amount != 1000 || currency != "UAH" || status != "processing" || providerReference != nil {
+		t.Fatalf("payment defaults = %x %d %s %s %v", merchant, amount, currency, status, providerReference)
+	}
+	if len(orderID) <= len("order-") || orderID[:len("order-")] != "order-" {
+		t.Fatalf("order_id = %q, want order-<uuid>", orderID)
+	}
+
+	final := InsertPayment(t, db.Pool, PaymentFixture{
+		MerchantID: MerchantB, Status: "succeeded", ProviderReference: "ref-x", Amount: 5, Currency: "EUR", OrderID: "o-b",
+	})
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT merchant_id, status, provider_reference FROM payments WHERE id = $1`, final).
+		Scan(&merchant, &status, &providerReference); err != nil {
+		t.Fatalf("read final payment: %v", err)
+	}
+	if merchant != MerchantB || status != "succeeded" || providerReference == nil || *providerReference != "ref-x" {
+		t.Fatalf("override payment = %x %s %v", merchant, status, providerReference)
+	}
+
+	job := InsertChargeJob(t, db.Pool, p, JobFixture{})
+	var (
+		kind, jobStatus string
+		attempts        int
+		due             bool
+	)
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT kind, status, attempts, next_attempt_at <= now() FROM jobs WHERE id = $1 AND payment_id = $2`, job, p).
+		Scan(&kind, &jobStatus, &attempts, &due); err != nil {
+		t.Fatalf("read job: %v", err)
+	}
+	if kind != "charge" || jobStatus != "pending" || attempts != 0 || !due {
+		t.Fatalf("job defaults = %s %s %d due=%v", kind, jobStatus, attempts, due)
+	}
+
+	later := InsertChargeJob(t, db.Pool, final, JobFixture{Status: "delivered", Attempts: 3, NextAttemptIn: time.Hour})
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT status, attempts, next_attempt_at > now() + interval '59 minutes' FROM jobs WHERE id = $1`, later).
+		Scan(&jobStatus, &attempts, &due); err != nil {
+		t.Fatalf("read override job: %v", err)
+	}
+	if jobStatus != "delivered" || attempts != 3 || !due {
+		t.Fatalf("override job = %s %d future=%v", jobStatus, attempts, due)
 	}
 }

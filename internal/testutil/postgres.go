@@ -30,7 +30,8 @@ type Postgres struct {
 }
 
 // NewPostgres starts a PostgreSQL container, applies every migration in
-// migrations/ and returns a connected pool. Container and pool are released
+// migrations/, seeds the two merchants (ADR-0010) and returns a connected
+// pool. Container and pool are released
 // by t.Cleanup.
 func NewPostgres(t testing.TB) *Postgres {
 	t.Helper()
@@ -65,6 +66,7 @@ func NewPostgres(t testing.TB) *Postgres {
 		t.Fatalf("testutil: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	SeedMerchants(t, pool)
 	return &Postgres{URL: url, Pool: pool}
 }
 
