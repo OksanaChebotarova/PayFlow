@@ -8,7 +8,7 @@
 | T1 | Promote the staged merchants, payments and jobs migrations into live goose files | migration | Ksym Owly | S | — | done |
 | T2 | Add the merchant seed fixture and the testutil fixture helpers | infra | Ksym Owly | S | T1 | done |
 | T3 | Define the payment domain types, five statuses, sentinels and all-violations validation | domain | Ksym Owly | S | — | done |
-| T4 | Implement payment Create (payment + charge job in one transaction) and merchant-scoped Get | app | Ksym Owly | M | T2, T3 | todo |
+| T4 | Implement payment Create (payment + charge job in one transaction) and merchant-scoped Get | app | Ksym Owly | M | T2, T3 | done |
 | T5 | Add the conditional final-outcome update and the set-if-empty provider-reference update | infra | Ksym Owly | M | T4 | todo |
 | T6 | Promote the PaymentService proto, add merchant lookup and the merchant interceptor | ports | Ksym Owly | M | T2 | todo |
 | T7 | Implement the CreatePayment RPC with INVALID_PAYMENT field violations and TRY_AGAIN | ports | Ksym Owly | M | T4, T6 | todo |

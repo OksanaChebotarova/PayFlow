@@ -5,6 +5,7 @@ package payment
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -130,7 +131,7 @@ func (in Input) Validate() error {
 	if in.Amount < MinAmount || in.Amount > MaxAmount {
 		vs = append(vs, Violation{FieldAmount, amountDescription})
 	}
-	if !supportedCurrency(in.Currency) {
+	if !slices.Contains(SupportedCurrencies, in.Currency) {
 		vs = append(vs, Violation{FieldCurrency, currencyDescription})
 	}
 	if !validOrderID(in.OrderID) {
@@ -140,15 +141,6 @@ func (in Input) Validate() error {
 		return nil
 	}
 	return &ValidationError{Violations: vs}
-}
-
-func supportedCurrency(c string) bool {
-	for _, s := range SupportedCurrencies {
-		if c == s {
-			return true
-		}
-	}
-	return false
 }
 
 func validOrderID(id string) bool {
