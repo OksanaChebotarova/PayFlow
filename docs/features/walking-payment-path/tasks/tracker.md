@@ -24,6 +24,6 @@
 | T17 | Make the compose stack local-only, add the seed job and the provider/notify URLs | wiring | Ksym Owly | S | T2, T15, T16 | done |
 | T18 | Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks | tests | Ksym Owly | M | T17 | done |
 | T19 | Add e2e scenarios for the three provider-outage shapes and for charge-once after a lost acceptance | tests | Ksym Owly | S | T18 | done |
-| T20 | Add e2e scenarios for notification rules (unknown, final, declined/failed, malformed) and the p95 latency check | tests | Ksym Owly | S | T18 | todo |
+| T20 | Add e2e scenarios for notification rules (unknown, final, declined/failed, malformed) and the p95 latency check | tests | Ksym Owly | S | T18 | done |
 
 **Total:** 20 tasks, ~13.5 person-days (S ≈ 0.5 d, M ≈ 1 d).

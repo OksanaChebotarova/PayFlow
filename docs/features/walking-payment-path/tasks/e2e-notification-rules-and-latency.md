@@ -9,7 +9,7 @@ files_hint: ["test/e2e/notifications_test.go", "test/e2e/latency_test.go"]
 owner: "Ksym Owly"
 estimate: "S"
 context_budget: "M"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.
