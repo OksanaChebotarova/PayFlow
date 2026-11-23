@@ -5,7 +5,7 @@
 
 | # | Task | Layer | Owner | Estimate | Blocked by | Status |
 |---|---|---|---|---|---|---|
-| T1 | Promote the staged merchants, payments and jobs migrations into live goose files | migration | Ksym Owly | S | — | todo |
+| T1 | Promote the staged merchants, payments and jobs migrations into live goose files | migration | Ksym Owly | S | — | done |
 | T2 | Add the merchant seed fixture and the testutil fixture helpers | infra | Ksym Owly | S | T1 | todo |
 | T3 | Define the payment domain types, five statuses, sentinels and all-violations validation | domain | Ksym Owly | S | — | todo |
 | T4 | Implement payment Create (payment + charge job in one transaction) and merchant-scoped Get | app | Ksym Owly | M | T2, T3 | todo |
