@@ -37,10 +37,17 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mockprovider.NewRouter(mockprovider.NewState(mockprovider.ModeNotify, time.Now), nil), ReadHeaderTimeout: 5 * time.Second}
+	mode, ok := mockprovider.ParseMode(cfg.Mode)
+	if !ok {
+		return fmt.Errorf("mockprovider: unknown mode %q", cfg.Mode)
+	}
+	state := mockprovider.NewState(mode, time.Now)
+	notifier := mockprovider.NewNotifier(state, cfg.NotifyURL, nil)
+
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mockprovider.NewRouter(state, notifier), ReadHeaderTimeout: 5 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	logger.Info("mockprovider started", "http_addr", cfg.HTTPAddr)
+	logger.Info("mockprovider started", "http_addr", cfg.HTTPAddr, "mode", cfg.Mode, "notify_url", cfg.NotifyURL)
 
 	select {
 	case err := <-errc:

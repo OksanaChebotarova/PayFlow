@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -32,9 +34,14 @@ type Worker struct {
 
 // MockProvider is the configuration of the mockprovider binary.
 type MockProvider struct {
-	HTTPAddr string
-	LogLevel slog.Level
+	HTTPAddr  string
+	NotifyURL string // where provider notifications are sent
+	Mode      string // starting behaviour mode (ADR-0007)
+	LogLevel  slog.Level
 }
+
+// mockProviderModes are the mock's behaviour modes (provider.openapi.yaml MockMode).
+var mockProviderModes = []string{"notify", "silent", "unavailable", "drop", "hang"}
 
 // LoadAPI reads the api binary's configuration.
 func LoadAPI(getenv Getenv) (API, error) {
@@ -62,8 +69,10 @@ func LoadWorker(getenv Getenv) (Worker, error) {
 func LoadMockProvider(getenv Getenv) (MockProvider, error) {
 	r := reader{getenv: getenv}
 	cfg := MockProvider{
-		HTTPAddr: r.withDefault("PAYFLOW_MOCKPROVIDER_ADDR", ":8081"),
-		LogLevel: r.logLevel(),
+		HTTPAddr:  r.withDefault("PAYFLOW_MOCKPROVIDER_ADDR", ":8081"),
+		NotifyURL: r.url("PAYFLOW_MOCKPROVIDER_NOTIFY_URL"),
+		Mode:      r.oneOf("PAYFLOW_MOCKPROVIDER_MODE", "notify", mockProviderModes),
+		LogLevel:  r.logLevel(),
 	}
 	return cfg, r.err()
 }
@@ -87,6 +96,28 @@ func (r *reader) withDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// url reads a required absolute http(s) URL.
+func (r *reader) url(key string) string {
+	v := r.required(key)
+	if v == "" {
+		return v
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		r.problems = append(r.problems, fmt.Sprintf("%s %q is not an absolute http(s) URL", key, v))
+	}
+	return v
+}
+
+// oneOf reads a value restricted to allowed, defaulting to def.
+func (r *reader) oneOf(key, def string, allowed []string) string {
+	v := r.withDefault(key, def)
+	if !slices.Contains(allowed, v) {
+		r.problems = append(r.problems, fmt.Sprintf("%s %q is not one of %s", key, v, strings.Join(allowed, ", ")))
+	}
+	return v
 }
 
 func (r *reader) logLevel() slog.Level {

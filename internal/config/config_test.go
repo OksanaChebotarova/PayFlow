@@ -74,8 +74,58 @@ func TestLoadWorker(t *testing.T) {
 }
 
 func TestLoadMockProvider(t *testing.T) {
-	got, err := LoadMockProvider(env(nil))
-	if err != nil || got.HTTPAddr != ":8081" || got.LogLevel != slog.LevelInfo {
-		t.Fatalf("got %+v, %v", got, err)
+	const notify = "http://api:8080/v1/provider-notifications"
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    MockProvider
+		wantErr string
+	}{
+		{
+			name: "defaults applied",
+			env:  map[string]string{"PAYFLOW_MOCKPROVIDER_NOTIFY_URL": notify},
+			want: MockProvider{HTTPAddr: ":8081", NotifyURL: notify, Mode: "notify", LogLevel: slog.LevelInfo},
+		},
+		{
+			name: "overrides read",
+			env: map[string]string{
+				"PAYFLOW_MOCKPROVIDER_ADDR":       ":1",
+				"PAYFLOW_MOCKPROVIDER_NOTIFY_URL": notify,
+				"PAYFLOW_MOCKPROVIDER_MODE":       "hang",
+			},
+			want: MockProvider{HTTPAddr: ":1", NotifyURL: notify, Mode: "hang", LogLevel: slog.LevelInfo},
+		},
+		{
+			name:    "missing notify url",
+			env:     map[string]string{},
+			wantErr: "PAYFLOW_MOCKPROVIDER_NOTIFY_URL is required",
+		},
+		{
+			name:    "notify url not absolute",
+			env:     map[string]string{"PAYFLOW_MOCKPROVIDER_NOTIFY_URL": "api:8080"},
+			wantErr: "PAYFLOW_MOCKPROVIDER_NOTIFY_URL",
+		},
+		{
+			name:    "unknown mode",
+			env:     map[string]string{"PAYFLOW_MOCKPROVIDER_NOTIFY_URL": notify, "PAYFLOW_MOCKPROVIDER_MODE": "explode"},
+			wantErr: `PAYFLOW_MOCKPROVIDER_MODE "explode" is not one of notify, silent, unavailable, drop, hang`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := LoadMockProvider(env(tc.env))
+			if tc.wantErr != "" {
+				if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want ErrInvalid containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
