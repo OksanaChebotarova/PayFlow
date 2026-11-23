@@ -86,10 +86,12 @@ func (r *Repository) ClaimDue(ctx context.Context, tx pgx.Tx) (Job, bool, error)
 }
 
 // Reschedule counts a retryable attempt and makes the job due again delay
-// from now on the database clock.
+// after the attempt ended, on the database clock. It uses clock_timestamp(),
+// not now(): now() is the start of the claim transaction, which opened before
+// the provider call, so a slow attempt (no reply in time) would eat the delay.
 func (r *Repository) Reschedule(ctx context.Context, tx pgx.Tx, jobID uuid.UUID, delay time.Duration) error {
 	if _, err := tx.Exec(ctx,
-		`UPDATE jobs SET attempts = attempts + 1, next_attempt_at = now() + $2::interval, updated_at = now()
+		`UPDATE jobs SET attempts = attempts + 1, next_attempt_at = clock_timestamp() + $2::interval, updated_at = now()
 		 WHERE id = $1`, jobID, delay); err != nil {
 		return fmt.Errorf("worker repository: reschedule %s: %w", jobID, err)
 	}

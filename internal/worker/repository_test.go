@@ -146,6 +146,28 @@ func TestQueue(t *testing.T) {
 		}
 	})
 
+	t.Run("retry delay counts from the end of a slow attempt, not the claim", func(t *testing.T) {
+		clearJobs(t, db)
+		id := testutil.InsertChargeJob(t, db.Pool, testutil.InsertPayment(t, db.Pool, testutil.PaymentFixture{}), testutil.JobFixture{})
+		tx := begin(t, db)
+		if _, _, err := repo.ClaimDue(ctx, tx); err != nil {
+			t.Fatal(err)
+		}
+		// The provider call takes 1.5 s while the claim transaction is open.
+		if _, err := tx.Exec(ctx, `SELECT pg_sleep(1.5)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Reschedule(ctx, tx, id, 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := readJob(t, db, id); got.dueIn < 1800*time.Millisecond {
+			t.Fatalf("next attempt due in %v after the attempt ended, want ≈ 2s (SAD §6)", got.dueIn)
+		}
+	})
+
 	t.Run("close sets a closed status; skipped does not count an attempt", func(t *testing.T) {
 		for _, tc := range []struct {
 			status       worker.JobStatus
