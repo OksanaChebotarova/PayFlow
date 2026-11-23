@@ -2,7 +2,7 @@
 status: Draft
 owner: "Ksym Owly"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-11-18"
+updated_at: "2026-11-22"
 feature_size: "M"
 target_surfaces: [backend-service, worker]  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
@@ -270,6 +270,218 @@ sequenceDiagram
 The outcome is applied by one conditional update ([ADR-0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md)). Of two concurrent outcomes, exactly one updates a row and the other takes the "already final" branch (AC-12b). A notification that arrives before the worker records the acceptance still applies. The later acceptance only fills the empty provider reference and never touches the status (AC-10). Every ignored notification leaves one structured log entry with the payment id it named, when it named one.
 
 The mock provider makes exactly one delivery attempt per notification and ignores the answer; it never redelivers on its own. Redelivery (AC-09b) is a test action. A notification lost while PayFlow's api is down therefore leaves the payment processing until step 7's status checks (spec OQ-3, §11).
+
+The flows below were added by the `sequences` stage to cover the acceptance criteria the three design flows leave implicit. They use generic participants: `client` is the Merchant, `service (merchant API)` and `service (notification intake)` are the api container, `service (worker)` is the worker container, `data-store` is the database and `external-system (provider)` is the Provider. Every `persists` / `reads` note names what the `data-model` stage must index.
+
+### Flow 4: read a payment, scoped to the merchant
+
+US-02 — AC-05 (read), AC-06, AC-07, AC-08
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as client (Merchant)
+    participant S as service (merchant API)
+    participant D as data-store
+
+    Note over C,S: Precondition: merchants A and B are pre-provisioned, a payment may exist for either
+    C->>S: read payment by id, merchant identifier carried beside the request
+    S->>D: look up the merchant by identifier
+    Note over S,D: reads merchants by identifier (informs data-model indexes)
+    D-->>S: merchant or none
+    alt identifier missing or matches no merchant
+        S-->>C: refused as unknown merchant, nothing read, nothing revealed
+    else id is not a well-formed payment id
+        S-->>C: no such payment
+    else well-formed id
+        S->>D: read payment by id and merchant
+        Note over S,D: reads payments by id and merchant id (informs data-model indexes)
+        D-->>S: payment or none
+        alt no payment (none with that id, or it belongs to another merchant)
+            S-->>C: no such payment, the identical answer in both cases
+        else the merchant's own payment
+            S-->>C: status, amount, currency and order id
+        end
+    end
+    Note over C,S: Postcondition: nothing is written, and no answer reveals another merchant's payment
+```
+
+The status read is `processing` until a provider notification records a final status, then that final status (AC-07). The three "no such payment" answers, for a malformed id, an unknown id and another merchant's id, are byte-identical (§8, QG-5).
+
+### Cross-cutting: notification races
+
+US-03, US-04 — AC-10, AC-12b
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as service (worker)
+    participant X as external-system (provider)
+    participant N as service (notification intake)
+    participant D as data-store
+
+    Note over W,D: Precondition: a processing payment whose charge request is being delivered
+    W->>X: deliver the charge request keyed by payment id
+    X->>N: provider notification for the payment id, outcome succeeded, before the acceptance reaches the worker
+    N->>N: idempotency key is the payment id, an outcome applies only while the payment is processing
+    N->>D: set succeeded where status is processing
+    Note over N,D: persists payment status succeeded, the notification never sets the provider reference
+    N-->>X: acknowledged after commit
+    X-->>W: accepted with provider reference
+    W->>D: store the provider reference if empty, the status is never touched
+    Note over W,D: persists provider reference only, the status stays succeeded
+    Note over X,D: Separately, two final outcomes for one processing payment arrive at the same time
+    par first notification
+        X->>N: provider notification, outcome A
+        N->>D: set A where status is processing
+    and second notification
+        X->>N: provider notification, outcome B
+        N->>D: set B where status is processing
+    end
+    Note over N,D: exactly one conditional update changes the row, the first one recorded wins
+    alt this notification's update changed the row
+        N-->>X: acknowledged after commit
+    else no row changed
+        N->>D: read the payment status by id
+        Note over N,D: reads payments by id (informs data-model indexes)
+        N-->>X: acknowledged, log notification for final payment ignored
+    end
+    Note over X,N: a notification that is not acknowledged is redelivered by the provider and handled as new (AC-09b), the mock never redelivers on its own, no dead-letter in this step
+    Note over W,D: Postcondition: exactly one final outcome is recorded, and recording the acceptance never changes the status
+```
+
+Both races are settled by the same conditional update guarded by `processing` (ADR-0005) and the "set if empty" update of the provider reference (§8). Neither needs a lock shared between the worker and the notification intake.
+
+### Cross-cutting: provider outage and recovery
+
+US-05 — AC-13
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as client (Merchant)
+    participant S as service (merchant API)
+    participant W as service (worker)
+    participant D as data-store
+    participant X as external-system (provider)
+    participant N as service (notification intake)
+
+    Note over W,X: Precondition: a processing payment has its charge job due, and the provider is unreachable
+    loop for at least three retry intervals while the provider is unreachable
+        W->>D: claim the due charge job and read the payment status
+        Note over W,D: reads charge jobs by kind and next-attempt time (informs data-model indexes)
+        W->>W: idempotency key is the payment id, so this is the same charge request, never a new one
+        W->>X: deliver the charge request keyed by payment id
+        X--xW: connection fails, internal failure, or no reply within the provider timeout
+        W->>D: count the attempt, next attempt 2 s after this one ended, payment stays processing
+        Note over W,D: persists job attempt count and next-attempt time
+        opt the merchant reads the payment during the outage
+            C->>S: read payment by id
+            S-->>C: status processing, never a failure caused by the outage
+        end
+    end
+    Note over W,X: retry after a fixed 2 s delay with no attempt cap in this step (cap and back-off arrive with step 8)
+    W->>D: claim the due charge job again
+    W->>X: deliver the same charge request keyed by payment id
+    alt the provider refuses the request as invalid (the terminal branch of this step, no dead-letter queue)
+        X-->>W: refused
+        W->>D: close the job as refused, log it, payment stays processing until step 7
+        Note over W,D: persists job closed as refused
+    else the provider is back and accepts
+        X-->>W: accepted with provider reference
+        W->>D: store the provider reference if none, close the job as delivered
+        Note over W,D: persists provider reference and job closed as delivered
+        X->>N: provider notification for the payment id, outcome succeeded
+        N->>D: set succeeded where status is processing
+        Note over N,D: persists payment status succeeded
+        N-->>X: acknowledged after commit
+        C->>S: read payment by id
+        S-->>C: status succeeded
+    end
+    Note over C,X: Postcondition: the payment was never lost and never failed because of the outage, and one charge request was delivered repeatedly
+```
+
+There is no dead-letter after N failures in this step: a charge request that keeps failing is retried every 2 s until the provider answers (R8). The only terminal branch is the provider refusing the request as invalid, which the mock never does for a well-formed request (R9). The three outage shapes map to the mock modes `drop`, `unavailable` and `hang` (QG-2).
+
+### Cross-cutting: repeated delivery after a lost acceptance
+
+US-06 — AC-14 (with the AC-18 skip when the payment turned final meanwhile)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as service (worker)
+    participant D as data-store
+    participant X as external-system (provider)
+
+    Note over W,X: Precondition: a processing payment whose charge job is due, and the provider is reachable
+    W->>D: claim the due charge job and read the payment status
+    W->>X: deliver the charge request keyed by payment id
+    X->>X: charge once and remember the acceptance under the payment id
+    X--xW: the acceptance never arrives (no reply in time, or the worker stops mid-call)
+    W->>D: count the attempt as retryable, next attempt in 2 s
+    Note over W,D: persists job attempt count and next-attempt time (if the worker stopped, the rollback leaves the job due)
+    Note over W,X: retry after the fixed 2 s delay with the same charge request, no dead-letter in this step
+    W->>D: claim the due charge job and read the payment status
+    alt the payment became final meanwhile
+        W->>D: close the job as skipped, log why, no delivery
+        Note over W,D: persists job closed as skipped
+    else the payment is still processing
+        W->>X: deliver the same charge request keyed by payment id
+        X->>X: idempotency key is the payment id, already charged, so no second charge
+        X-->>W: the original acceptance with the original provider reference
+        alt no provider reference recorded yet, or the same one
+            W->>D: store the provider reference if empty, close the job as delivered
+            Note over W,D: persists provider reference (set once) and job closed as delivered
+        else a different provider reference is already recorded
+            W->>D: keep the first reference, log the conflict, close the job as delivered
+            Note over W,D: persists job closed as delivered, provider reference unchanged
+        end
+    end
+    Note over W,X: Postcondition: the provider took the money at most once, and the payment holds at most one provider reference
+```
+
+The provider's deduplication by payment id is what makes every retry safe (ADR-0006). The test reads the mock's charge count for the payment id and expects 1 (QG-2).
+
+### Acceptance-criteria coverage
+
+Every spec §4 user story maps to at least one flow, and every §5 acceptance criterion to a flow or a branch. None is a non-runtime N/A.
+
+| User story | Flows |
+|---|---|
+| US-01 Create a payment | Critical flow 1 |
+| US-02 Read a payment's status | Critical flow 1 (read), Flow 4 |
+| US-03 Report a charge outcome | Critical flows 1 and 3, Cross-cutting: notification races |
+| US-04 Ignore notifications that change nothing | Critical flow 3, Cross-cutting: notification races |
+| US-05 Survive a provider outage | Critical flow 2, Cross-cutting: provider outage and recovery |
+| US-06 Charge exactly once | Critical flow 2, Cross-cutting: repeated delivery after a lost acceptance |
+
+| AC | Shown by |
+|---|---|
+| AC-01 | Critical flow 1, `valid` branch |
+| AC-02, AC-03, AC-04, AC-04b | Critical flow 1, `one or more fields invalid` branch |
+| AC-05 | Critical flow 1, `identifier missing or unknown` branch (create); Flow 4, first branch (read) |
+| AC-06 | Flow 4, `no payment` branch |
+| AC-07 | Critical flow 1 (final read); Flow 4, `own payment` branch |
+| AC-08 | Flow 4, `not a well-formed payment id` and `no payment` branches |
+| AC-09 | Critical flow 1 (notification); Critical flow 3, `one row updated` branch |
+| AC-09b | Critical flow 3, `database cannot record the effect` branch |
+| AC-10 | Cross-cutting: notification races, first part |
+| AC-11 | Critical flow 3, `no such payment` branch |
+| AC-12 | Critical flow 3, `already final` branch |
+| AC-12b | Cross-cutting: notification races, `par` block and its `alt` |
+| AC-13 | Critical flow 2, retryable branch; Cross-cutting: provider outage and recovery |
+| AC-14 | Critical flow 2, accepted branch; Cross-cutting: repeated delivery after a lost acceptance |
+| AC-15 | Critical flow 1, `transaction fails` branch |
+| AC-16 | Critical flow 3, `one row updated` branch (any outcome) |
+| AC-17 | Critical flow 3, malformed branch |
+| AC-18 | Critical flow 2, `payment already final` branch; Cross-cutting: repeated delivery, first branch |
+
+### Flags from the sequences stage
+
+- **No dead-letter branch.** The async template expects a dead-letter after N failed attempts. This step deliberately retries charge requests without a cap ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md), R8). The only terminal job states are refused and skipped. Step 8 owns the cap, so no new ADR is needed.
+- **Participants.** The new flows add no participant beyond §5. `service (merchant API)` and `service (notification intake)` are two roles of the `api` container. No message bus is drawn: the jobs table is the only hand-off (§8 Events).
+- **Hints for `data-model`.** The `persists` / `reads` notes ask for: a merchant lookup by identifier, a payment read by id and merchant id, a payment read and conditional update by id, due charge jobs found by kind and next-attempt time, one job per kind and payment (ADR-0003), a job attempt count and closed state (delivered, skipped or refused), and a provider reference that is set once. Critical flows 1–3 come from `design` and carry no persist notes. Read their messages for the same writes.
 
 ## 7. Deployment view
 
