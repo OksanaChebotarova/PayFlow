@@ -1,0 +1,305 @@
+# Derived contract — walking-payment-path, the Provider HTTP contract (ADR-0001, ADR-0006) and
+# the mock provider's test-only control routes (ADR-0007). Served by `cmd/mockprovider`;
+# consumed by `internal/provider` (the worker's HTTP client) and by test/e2e.
+#   fields + constraints  ← data-model.md (payments.id / amount / currency / provider_reference)
+#   responses             ← sad.md §6 Critical flow 2 + the attempt-classification table,
+#                           Cross-cutting: provider outage, repeated delivery
+#   operation list        ← spec.md US-05, US-06, §1 mock behaviour; AC-13, AC-14, AC-18
+# PayFlow owns this contract entirely while the mock is the only provider (ADR-0006).
+# Deviations from the api-stage defaults (see api-sync-report.md §Deviations):
+#   - no BearerAuth: the mock is reachable on loopback only (SAD §2, §7; ADR-0007);
+#   - no error body: the worker classifies an attempt by status code alone (SAD §6);
+#   - no Idempotency-Key header: the payment id in the body is the deduplication key (ADR-0006).
+openapi: 3.1.0
+
+info:
+  title: Provider HTTP API (mock provider)
+  version: 0.1.0
+  description: |
+    The Provider is the external service that actually moves money; in tests and the demo it is
+    the mock provider. PayFlow delivers one charge request per payment, keyed by the payment id,
+    and may deliver the same charge request more than once (after a lost reply, during an outage,
+    after a worker crash). The Provider takes the money at most once per payment id and answers
+    every repeat with the original acceptance and provider reference. It reports the outcome later
+    as a provider notification (the `providerNotification` webhook below). The `/control` routes
+    exist only on the mock, so end-to-end tests can switch its behaviour and read what it saw.
+
+servers:
+  - url: http://127.0.0.1:8081
+    description: Local stack (docker compose; published on loopback only, SAD §7)
+  - url: http://mockprovider:8081
+    description: Inside the compose network (PAYFLOW_PROVIDER_URL of the worker)
+
+security: []
+
+tags:
+  - name: charges
+    description: PayFlow → Provider charge requests (US-05, US-06)
+  - name: control
+    description: Test-only mock behaviour switch and inspection (ADR-0007). Never shipped outside the local stack.
+  - name: ops
+    description: Liveness (existing, unchanged)
+
+paths:
+  /v1/charges:
+    post:
+      tags: [charges]
+      operationId: createCharge
+      summary: Deliver a charge request for a payment
+      description: |
+        The Provider deduplicates by `payment_id`: the first request for a payment id takes the
+        money and creates a provider reference; every later request for the same payment id takes
+        nothing and gets the original acceptance back with `200` (AC-14). PayFlow treats a repeat
+        answer as an ordinary acceptance.
+
+        How the worker classifies the answer (SAD §6, Critical flow 2):
+
+        | Answer | Class | Worker effect |
+        |---|---|---|
+        | `200` with a `provider_reference` | accepted | store the reference if none yet (a different one is logged as a conflict and never replaces the first); close the job as delivered |
+        | `2xx` whose body cannot be read or carries no `provider_reference` | retryable | count the attempt, next attempt after the fixed retry delay |
+        | `5xx`, connection failure, or no reply within `PAYFLOW_PROVIDER_TIMEOUT` | retryable | same (AC-13) |
+        | `4xx` | refused | close the job as refused, log it, no retry; the payment stays processing until step 7 |
+
+        Mock behaviour per mode (set with `PUT /control/mode`):
+
+        | Mode | Answer | Charge taken? | Success notification |
+        |---|---|---|---|
+        | `notify` (default) | `200` acceptance | first time only | sent within 1 s of the acceptance, unless one was already sent for this payment id |
+        | `silent` | `200` acceptance | first time only | never; the test delivers notifications itself |
+        | `unavailable` | `503`, no body | no | never |
+        | `drop` | connection closed without a reply | no | never |
+        | `hang` | no reply until the client gives up | first time only (the acceptance is remembered but never returned) | never |
+
+        `hang` therefore models both "no reply in time" (AC-13) and "the acceptance never arrives"
+        (AC-14): the next delivery in `notify` or `silent` mode gets the remembered acceptance, and
+        the charge count stays 1. Every request, in every mode, is recorded as a delivery attempt.
+        The mock answers `400` only for a body that does not match `ChargeRequest`; it never
+        refuses a well-formed request (SAD R9).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChargeRequest" }
+            example:
+              payment_id: "01900000-0000-7000-8000-000000000001"
+              amount: 1000
+              currency: UAH
+      responses:
+        "200":
+          description: Accepted — first time, or a repeat answered with the original acceptance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChargeAcceptance" }
+              example:
+                payment_id: "01900000-0000-7000-8000-000000000001"
+                provider_reference: "<provider-reference>"
+        "400":
+          description: Refused as invalid — the body does not match ChargeRequest. No body; never retried.
+        "503":
+          description: Provider internal failure (mock `unavailable` mode). No body; retried by the worker.
+
+  /control/mode:
+    put:
+      tags: [control]
+      operationId: setMockMode
+      summary: Switch the mock's behaviour mode
+      description: |
+        The mode is global to the mock process and applies to the next charge request it receives
+        (ADR-0007), so scenarios that need different modes run sequentially. The starting mode
+        comes from `PAYFLOW_MOCKPROVIDER_MODE` (default `notify`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MockModeChange" }
+            example:
+              mode: silent
+      responses:
+        "204":
+          description: Mode switched
+        "400":
+          description: Unknown mode or unreadable body. No body; the mode is unchanged.
+
+  /control/payments/{payment_id}:
+    get:
+      tags: [control]
+      operationId: getMockPaymentRecord
+      summary: Read what the mock saw for one payment id
+      description: |
+        The measurement source for the end-to-end checks: charges per payment id (AC-14, NFR "at
+        most 1"), delivery attempt arrival times and the modes they met (AC-13, NFR "first delivery
+        attempt ≤ 1 s"), and when the success notification was sent (NFR "sent ≤ 1 s after
+        acceptance"). A payment id the mock never saw answers `200` with `charge_count` 0 and no
+        attempts (AC-18: a skipped charge request is never delivered). State lives in memory and is
+        lost when the mock restarts (ADR-0001).
+      security: []
+      parameters:
+        - in: path
+          name: payment_id
+          required: true
+          schema: { type: string, format: uuid }
+          example: "01900000-0000-7000-8000-000000000001"
+      responses:
+        "200":
+          description: The mock's record for this payment id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MockPaymentRecord" }
+              examples:
+                charged:
+                  summary: Charged once after one dropped delivery
+                  value:
+                    payment_id: "01900000-0000-7000-8000-000000000001"
+                    charge_count: 1
+                    provider_reference: "<provider-reference>"
+                    attempts:
+                      - arrived_at: "2026-01-01T00:00:00.100Z"
+                        mode: drop
+                      - arrived_at: "2026-01-01T00:00:02.150Z"
+                        mode: notify
+                    notification_sent_at: "2026-01-01T00:00:02.400Z"
+                never_seen:
+                  summary: Never delivered (AC-18)
+                  value:
+                    payment_id: "01900000-0000-7000-8000-000000000002"
+                    charge_count: 0
+                    provider_reference: null
+                    attempts: []
+                    notification_sent_at: null
+        "400":
+          description: The path segment is not a UUID. No body.
+
+  /healthz:
+    get:
+      tags: [ops]
+      operationId: getMockHealth
+      summary: Liveness probe of the mock provider
+      description: Existing endpoint, unchanged by this feature.
+      security: []
+      responses:
+        "200":
+          description: The process serves HTTP
+          content:
+            application/json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/Health" }
+              example:
+                status: ok
+
+# The outbound call the Provider makes to PayFlow. PayFlow's side of it (every response branch)
+# is receiveProviderNotification in openapi.yaml; this entry only states what the mock sends.
+webhooks:
+  providerNotification:
+    post:
+      tags: [charges]
+      operationId: sendProviderNotification
+      summary: Provider notification sent to PAYFLOW_MOCKPROVIDER_NOTIFY_URL
+      description: |
+        In `notify` mode the mock sends `{payment_id, outcome: succeeded}` once per payment id,
+        within 1 s of an acceptance. It makes exactly one delivery attempt and ignores the answer;
+        it never redelivers on its own. Redelivery (AC-09b) and notifications with other outcomes
+        (AC-12, AC-16, AC-17) are sent by the tests directly to PayFlow's intake.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "./openapi.yaml#/components/schemas/ProviderNotification" }
+            example:
+              payment_id: "01900000-0000-7000-8000-000000000001"
+              outcome: succeeded
+      responses:
+        "204":
+          description: Acknowledged by PayFlow (ignored by the mock either way)
+
+components:
+  schemas:
+    ChargeRequest:
+      type: object
+      required: [payment_id, amount, currency]
+      additionalProperties: false
+      properties:
+        payment_id:
+          type: string
+          format: uuid
+          description: The payment id — the deduplication and correlation key (payments.id, ADR-0006).
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 99999999999
+          description: Whole minor units (payments.amount).
+        currency:
+          $ref: "#/components/schemas/Currency"
+
+    ChargeAcceptance:
+      type: object
+      required: [payment_id, provider_reference]
+      additionalProperties: false
+      properties:
+        payment_id:
+          type: string
+          format: uuid
+          description: Echo of the charge request's payment id.
+        provider_reference:
+          type: string
+          minLength: 1
+          description: |
+            The provider's opaque identifier for the charge (payments.provider_reference). The
+            same value on every answer for one payment id.
+
+    Currency:
+      type: string
+      enum: [UAH, USD, EUR]
+      description: Case-sensitive supported currency (payments.currency, ADR-0009).
+
+    MockMode:
+      type: string
+      enum: [notify, silent, unavailable, drop, hang]
+      description: The mock's behaviour mode (ADR-0007); see createCharge for what each one does.
+
+    MockModeChange:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode: { $ref: "#/components/schemas/MockMode" }
+
+    MockDeliveryAttempt:
+      type: object
+      required: [arrived_at, mode]
+      additionalProperties: false
+      properties:
+        arrived_at:
+          type: string
+          format: date-time
+          description: When the charge request arrived at the mock (mock clock).
+        mode:
+          $ref: "#/components/schemas/MockMode"
+
+    MockPaymentRecord:
+      type: object
+      required: [payment_id, charge_count, provider_reference, attempts, notification_sent_at]
+      additionalProperties: false
+      properties:
+        payment_id:
+          type: string
+          format: uuid
+        charge_count:
+          type: integer
+          minimum: 0
+          description: Charges taken for this payment id; the contract allows at most 1 (AC-14).
+        provider_reference:
+          type: [string, "null"]
+          minLength: 1
+          description: The reference handed out for this payment id, or null if never charged.
+        attempts:
+          type: array
+          description: Every delivery attempt for this payment id, oldest first, in every mode.
+          items: { $ref: "#/components/schemas/MockDeliveryAttempt" }
+        notification_sent_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the success notification was sent (mock clock), or null if never.

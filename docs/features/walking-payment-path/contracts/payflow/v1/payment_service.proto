@@ -1,0 +1,129 @@
+// STAGED CONTRACT — walking-payment-path (roadmap step 2).
+// Derived by the `api` stage from data-model.md (payments), sad.md §6 / §8 and
+// spec.md §4 / §5; see ../../api-sync-report.md for the field origins.
+// `implement` promotes this file to api/proto/payflow/v1/payment_service.proto
+// (replacing the empty placeholder service) and runs `make generate`.
+// Never edit gen/ by hand.
+
+syntax = "proto3";
+
+package payflow.v1;
+
+// PaymentService is the merchant-facing API. Liveness is served by the
+// standard grpc.health.v1.Health service registered next to it.
+//
+// Merchant identity (ADR-0002, feature walking-payment-path):
+//   Every call MUST carry the gRPC metadata entry
+//     x-payflow-merchant-id: <merchant id, a UUID>
+//   A unary server interceptor resolves it against the pre-provisioned
+//   merchants before any handler runs. It is never a message field, so
+//   roadmap step 3 replaces only the interceptor (API key in `authorization`
+//   metadata) without changing these messages. The identifier is not a secret
+//   in this step (accepted debt, local-only stack).
+//
+// Errors (repo ADR-0004, SAD §8): a gRPC status plus google.rpc.ErrorInfo with
+// domain "payflow" and a stable `reason`. Reasons are contract: later steps
+// may add reasons, never rename or repurpose one.
+//
+//   code              reason             when
+//   ----------------  -----------------  ----------------------------------------
+//   UNAUTHENTICATED   MERCHANT_UNKNOWN   metadata entry missing, not a UUID, or
+//                                        matching no merchant (AC-05); nothing is
+//                                        recorded and nothing is revealed
+//   INVALID_ARGUMENT  INVALID_PAYMENT    CreatePayment with one or more invalid
+//                                        fields; google.rpc.BadRequest carries one
+//                                        field violation per invalid field (AC-04b)
+//   NOT_FOUND         PAYMENT_NOT_FOUND  GetPayment for a malformed id, an unknown
+//                                        id or another merchant's payment; the
+//                                        three answers are byte-identical
+//                                        (AC-06, AC-08)
+//   UNAVAILABLE       TRY_AGAIN          the payment and its charge request could
+//                                        not be recorded together; nothing was
+//                                        created, the call may be retried (AC-15)
+//   INTERNAL          (none)             anything else
+service PaymentService {
+  // CreatePayment records a new payment in status PROCESSING together with
+  // exactly one pending charge request, and answers at once without waiting
+  // for the provider (US-01, AC-01). The charge outcome arrives later; read it
+  // with GetPayment.
+  //
+  // Validation collects every violation in one answer (AC-04b). Field
+  // violations use these `field` paths and descriptions:
+  //   amount   "amount must be a whole number of minor units from 1 to 99999999999"  (AC-02)
+  //   currency "currency must be one of UAH, USD, EUR"                                (AC-03)
+  //   order_id "order id is required and may be at most 64 characters"               (AC-04)
+  //
+  // Not idempotent in this step: a repeated call creates another payment.
+  // Idempotent creation and the duplicate-order guard are roadmap steps 4-5.
+  rpc CreatePayment(CreatePaymentRequest) returns (CreatePaymentResponse);
+
+  // GetPayment reads one of the calling merchant's payments by its id
+  // (US-02, AC-07). The status is PROCESSING while the charge is under way and
+  // the final status once one is recorded. A malformed id is answered as
+  // NOT_FOUND, never INVALID_ARGUMENT, so ids cannot be probed (AC-08).
+  rpc GetPayment(GetPaymentRequest) returns (GetPaymentResponse);
+}
+
+// PaymentStatus is the five-value payment status of the contract (spec §2).
+// All five values are contract from this step, although only roadmap step 7
+// produces UNKNOWN. SUCCEEDED, DECLINED and FAILED are final: once reached the
+// status never changes.
+enum PaymentStatus {
+  // Never sent by the server; present only because proto3 requires a zero
+  // value. Not the same as PAYMENT_STATUS_UNKNOWN.
+  PAYMENT_STATUS_UNSPECIFIED = 0;
+  // The charge is under way (payments.status = 'processing').
+  PAYMENT_STATUS_PROCESSING = 1;
+  // Final: the provider reported a successful charge ('succeeded').
+  PAYMENT_STATUS_SUCCEEDED = 2;
+  // Final: the provider reported the charge declined ('declined').
+  PAYMENT_STATUS_DECLINED = 3;
+  // Final: the provider reported the charge failed ('failed').
+  PAYMENT_STATUS_FAILED = 4;
+  // The outcome is not yet learned ('unknown'); produced from roadmap step 7.
+  PAYMENT_STATUS_UNKNOWN = 5;
+}
+
+// Payment is the shape of a payment read (spec §2). A later step may add
+// fields; it never removes or renames one or changes what it means.
+message Payment {
+  // The payment id: a UUIDv7 in its canonical text form, e.g.
+  // "01900000-0000-7000-8000-000000000001" (payments.id).
+  string id = 1;
+  // The current payment status (payments.status).
+  PaymentStatus status = 2;
+  // The amount in whole minor units, 1 .. 99999999999 (payments.amount).
+  int64 amount = 3;
+  // The currency code exactly as accepted: "UAH", "USD" or "EUR"
+  // (payments.currency, ADR-0009).
+  string currency = 4;
+  // The merchant's order id, stored and returned exactly as sent
+  // (payments.order_id).
+  string order_id = 5;
+}
+
+message CreatePaymentRequest {
+  // Required. Whole minor units, 1 .. 99999999999 (AC-02).
+  int64 amount = 1;
+  // Required. Exactly "UAH", "USD" or "EUR", upper case; "uah" is invalid
+  // (AC-03, ADR-0009).
+  string currency = 2;
+  // Required. 1 .. 64 Unicode code points, not made only of whitespace;
+  // stored exactly as sent. Must not contain personal data (AC-04, spec §6.1).
+  string order_id = 3;
+}
+
+message CreatePaymentResponse {
+  // The new payment, status PAYMENT_STATUS_PROCESSING.
+  Payment payment = 1;
+}
+
+message GetPaymentRequest {
+  // Required. The payment id returned by CreatePayment.
+  string payment_id = 1;
+}
+
+message GetPaymentResponse {
+  // The calling merchant's payment.
+  Payment payment = 1;
+}
