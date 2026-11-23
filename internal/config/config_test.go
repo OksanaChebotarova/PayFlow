@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) Getenv {
@@ -64,12 +65,59 @@ func TestLoadAPI(t *testing.T) {
 }
 
 func TestLoadWorker(t *testing.T) {
-	if _, err := LoadWorker(env(nil)); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("missing database url: err = %v, want ErrInvalid", err)
+	base := map[string]string{"PAYFLOW_DATABASE_URL": "postgres://x", "PAYFLOW_PROVIDER_URL": "http://mockprovider:8081"}
+	with := func(kv ...string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
 	}
-	got, err := LoadWorker(env(map[string]string{"PAYFLOW_DATABASE_URL": "postgres://x"}))
-	if err != nil || got.DatabaseURL != "postgres://x" {
-		t.Fatalf("got %+v, %v", got, err)
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    Worker
+		wantErr string
+	}{
+		{
+			name: "defaults applied",
+			env:  base,
+			want: Worker{DatabaseURL: "postgres://x", ProviderURL: "http://mockprovider:8081", ProviderTimeout: 2 * time.Second,
+				PollInterval: 200 * time.Millisecond, RetryDelay: 2 * time.Second, LogLevel: slog.LevelInfo},
+		},
+		{
+			name: "overrides read",
+			env: with("PAYFLOW_PROVIDER_TIMEOUT", "500ms", "PAYFLOW_WORKER_POLL_INTERVAL", "50ms",
+				"PAYFLOW_WORKER_RETRY_DELAY", "1s"),
+			want: Worker{DatabaseURL: "postgres://x", ProviderURL: "http://mockprovider:8081", ProviderTimeout: 500 * time.Millisecond,
+				PollInterval: 50 * time.Millisecond, RetryDelay: time.Second, LogLevel: slog.LevelInfo},
+		},
+		{name: "missing database url", env: map[string]string{"PAYFLOW_PROVIDER_URL": "http://p"}, wantErr: "PAYFLOW_DATABASE_URL is required"},
+		{name: "missing provider url", env: map[string]string{"PAYFLOW_DATABASE_URL": "postgres://x"}, wantErr: "PAYFLOW_PROVIDER_URL is required"},
+		{name: "provider url not absolute", env: with("PAYFLOW_PROVIDER_URL", "mockprovider"), wantErr: "PAYFLOW_PROVIDER_URL"},
+		{name: "zero retry delay", env: with("PAYFLOW_WORKER_RETRY_DELAY", "0s"), wantErr: `PAYFLOW_WORKER_RETRY_DELAY "0s" is not a positive duration`},
+		{name: "garbage poll interval", env: with("PAYFLOW_WORKER_POLL_INTERVAL", "soon"), wantErr: `PAYFLOW_WORKER_POLL_INTERVAL "soon" is not a positive duration`},
+		{name: "negative timeout", env: with("PAYFLOW_PROVIDER_TIMEOUT", "-1s"), wantErr: "PAYFLOW_PROVIDER_TIMEOUT"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := LoadWorker(env(tc.env))
+			if tc.wantErr != "" {
+				if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want ErrInvalid containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

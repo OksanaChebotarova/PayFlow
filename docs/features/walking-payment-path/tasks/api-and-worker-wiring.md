@@ -9,7 +9,7 @@ files_hint: ["cmd/api/main.go", "cmd/worker/main.go", "internal/config/config.go
 owner: "Ksym Owly"
 estimate: "S"
 context_budget: "M"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.

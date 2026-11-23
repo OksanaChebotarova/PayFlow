@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ErrInvalid is wrapped by every validation failure returned from a Load* function.
@@ -28,8 +29,12 @@ type API struct {
 
 // Worker is the configuration of the worker binary.
 type Worker struct {
-	DatabaseURL string
-	LogLevel    slog.Level
+	DatabaseURL     string
+	ProviderURL     string        // base URL for charge requests
+	ProviderTimeout time.Duration // no reply by then = "no reply in time"
+	PollInterval    time.Duration // how often to look for a due charge job
+	RetryDelay      time.Duration // fixed delay between deliveries of one charge request
+	LogLevel        slog.Level
 }
 
 // MockProvider is the configuration of the mockprovider binary.
@@ -59,8 +64,12 @@ func LoadAPI(getenv Getenv) (API, error) {
 func LoadWorker(getenv Getenv) (Worker, error) {
 	r := reader{getenv: getenv}
 	cfg := Worker{
-		DatabaseURL: r.required("PAYFLOW_DATABASE_URL"),
-		LogLevel:    r.logLevel(),
+		DatabaseURL:     r.required("PAYFLOW_DATABASE_URL"),
+		ProviderURL:     r.url("PAYFLOW_PROVIDER_URL"),
+		ProviderTimeout: r.duration("PAYFLOW_PROVIDER_TIMEOUT", 2*time.Second),
+		PollInterval:    r.duration("PAYFLOW_WORKER_POLL_INTERVAL", 200*time.Millisecond),
+		RetryDelay:      r.duration("PAYFLOW_WORKER_RETRY_DELAY", 2*time.Second),
+		LogLevel:        r.logLevel(),
 	}
 	return cfg, r.err()
 }
@@ -109,6 +118,19 @@ func (r *reader) url(key string) string {
 		r.problems = append(r.problems, fmt.Sprintf("%s %q is not an absolute http(s) URL", key, v))
 	}
 	return v
+}
+
+// duration reads a positive Go duration ("200ms", "2s"), defaulting to def.
+func (r *reader) duration(key string, def time.Duration) time.Duration {
+	raw := strings.TrimSpace(r.getenv(key))
+	if raw == "" {
+		return def
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		r.problems = append(r.problems, fmt.Sprintf("%s %q is not a positive duration", key, raw))
+	}
+	return d
 }
 
 // oneOf reads a value restricted to allowed, defaulting to def.

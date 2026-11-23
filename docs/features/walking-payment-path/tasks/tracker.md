@@ -20,7 +20,7 @@
 | T13 | Build the worker loop: skip final payments, deliver, record acceptance, retry after the fixed delay | app | Ksym Owly | M | T5, T11, T12 | done |
 | T14 | Give the mock provider its charge endpoint (dedupe by payment id), behaviour modes and /control routes | tests | Ksym Owly | M | — | done |
 | T15 | Add the mock's success notifier and wire cmd/mockprovider with its notify URL and starting mode | wiring | Ksym Owly | S | T14 | done |
-| T16 | Wire cmd/api and cmd/worker with the new services and the worker's PAYFLOW_* settings | wiring | Ksym Owly | S | T7, T8, T10, T13 | todo |
+| T16 | Wire cmd/api and cmd/worker with the new services and the worker's PAYFLOW_* settings | wiring | Ksym Owly | S | T7, T8, T10, T13 | done |
 | T17 | Make the compose stack local-only, add the seed job and the provider/notify URLs | wiring | Ksym Owly | S | T2, T15, T16 | todo |
 | T18 | Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks | tests | Ksym Owly | M | T17 | todo |
 | T19 | Add e2e scenarios for the three provider-outage shapes and for charge-once after a lost acceptance | tests | Ksym Owly | S | T18 | todo |
