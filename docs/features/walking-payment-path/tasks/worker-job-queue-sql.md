@@ -9,7 +9,7 @@ files_hint: ["internal/worker/repository.go", "internal/worker/repository_test.g
 owner: "Ksym Owly"
 estimate: "S"
 context_budget: "M"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.
