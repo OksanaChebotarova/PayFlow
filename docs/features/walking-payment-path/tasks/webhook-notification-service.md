@@ -9,7 +9,7 @@ files_hint: ["internal/webhook/"]
 owner: "Ksym Owly"
 estimate: "S"
 context_budget: "M"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.
