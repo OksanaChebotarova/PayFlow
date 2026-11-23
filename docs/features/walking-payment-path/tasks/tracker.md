@@ -22,7 +22,7 @@
 | T15 | Add the mock's success notifier and wire cmd/mockprovider with its notify URL and starting mode | wiring | Ksym Owly | S | T14 | done |
 | T16 | Wire cmd/api and cmd/worker with the new services and the worker's PAYFLOW_* settings | wiring | Ksym Owly | S | T7, T8, T10, T13 | done |
 | T17 | Make the compose stack local-only, add the seed job and the provider/notify URLs | wiring | Ksym Owly | S | T2, T15, T16 | done |
-| T18 | Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks | tests | Ksym Owly | M | T17 | todo |
+| T18 | Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks | tests | Ksym Owly | M | T17 | done |
 | T19 | Add e2e scenarios for the three provider-outage shapes and for charge-once after a lost acceptance | tests | Ksym Owly | S | T18 | todo |
 | T20 | Add e2e scenarios for notification rules (unknown, final, declined/failed, malformed) and the p95 latency check | tests | Ksym Owly | S | T18 | todo |
 

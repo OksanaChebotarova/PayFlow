@@ -40,3 +40,24 @@ jobs:
 
       - name: Integration tests (Testcontainers PostgreSQL)
         run: make test-integration
+
+  # End-to-end scenarios against the docker compose stack (ADR-0008). A
+  # separate job so the unit/integration job stays image-free and fast.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: End-to-end tests (docker compose stack)
+        run: make test-e2e
+        env:
+          PAYFLOW_E2E_KEEP_STACK: "1" # keep containers so the next step can print their logs
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200

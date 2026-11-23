@@ -18,7 +18,7 @@ PAYFLOW_DATABASE_URL ?= postgres://payflow:payflow@localhost:5432/payflow?sslmod
 
 TOOLS_BIN := $(CURDIR)/.bin
 
-.PHONY: build test test-integration lint generate migrate-up migrate-down tools
+.PHONY: build test test-integration test-e2e lint generate migrate-up migrate-down tools
 
 build:
 	go build ./...
@@ -28,6 +28,12 @@ test:
 
 test-integration:
 	go test -tags=integration -count=1 ./...
+
+# End-to-end scenarios against the docker compose stack (ADR-0008). Recreates
+# the stack from an empty database; ports are fixed, so the demo stack must
+# not be running. PAYFLOW_E2E_REUSE_STACK=1 reuses a running stack.
+test-e2e:
+	go test -tags=e2e -count=1 -p 1 -timeout 20m ./test/e2e/...
 
 lint:
 	$(GOLANGCI_LINT) run ./...

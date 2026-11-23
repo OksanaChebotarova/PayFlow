@@ -12,6 +12,7 @@ must follow. If the two ever disagree, the map wins — fix this file.
 | Build | `make build` (`go build ./...`) |
 | Unit tests (no Docker) | `make test` (`go test ./...`) |
 | Integration tests (Docker) | `make test-integration` (`go test -tags=integration -count=1 ./...`) |
+| End-to-end tests (Docker Compose) | `make test-e2e` (`go test -tags=e2e ./test/e2e/...`; recreates the compose stack) |
 | Lint | `make lint` (golangci-lint, config `.golangci.yml`) |
 | Regenerate gRPC code | `make generate` (buf; commit the `gen/` diff) |
 | Migrations | `make migrate-up` / `make migrate-down` (goose, `PAYFLOW_DATABASE_URL`) |
@@ -70,7 +71,9 @@ Tool versions are pinned in the `Makefile`; CI runs the same targets.
 - Unit tests sit next to the code (`*_test.go`), table-driven, no Docker.
 - Tests that need PostgreSQL start with `//go:build integration` and use
   `testutil.NewPostgres(t)` (Testcontainers, migrated database).
-- End-to-end scenarios live in `test/e2e/`.
+- End-to-end scenarios live in `test/e2e/`, carry `//go:build e2e` and run
+  against the compose stack via `make test-e2e` (feature ADR-0008); `make
+  test-integration` never builds images.
 
 ## Config and logging
 

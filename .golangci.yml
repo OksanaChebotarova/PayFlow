@@ -3,6 +3,7 @@ version: "2"
 run:
   build-tags:
     - integration # lint integration tests too
+    - e2e # and the end-to-end suite
 
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused

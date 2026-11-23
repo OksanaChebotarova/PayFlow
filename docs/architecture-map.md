@@ -81,7 +81,7 @@ Package-by-domain layout — [ADR-0002](./adr/0002-organize-code-by-domain-with-
 | worker | `internal/worker/` | runtime | `cmd/worker/main.go` (new) | Job claiming, leases, retries with back-off, status checks |
 | mockprovider | `internal/mockprovider/` | fake service | `cmd/mockprovider/main.go` (new) | Scripted scenarios: success, decline, timeout, delay, timeout-but-charged |
 | test helpers | `internal/testutil/` | test | integration tests (new) | Testcontainers PostgreSQL, applies migrations |
-| e2e tests | `test/e2e/` | test | `make test-integration` (new) | Full-path and headline failure scenarios against all three binaries |
+| e2e tests | `test/e2e/` | test | `make test-e2e` (`//go:build e2e`) | Full-path and headline failure scenarios against the docker compose stack (all three binaries) |
 | migrations | `migrations/` | schema | `goose` (new) | Timestamped SQL migrations |
 
 ## Conventions (cited — the rules a new feature must match)
@@ -91,7 +91,7 @@ Package-by-domain layout — [ADR-0002](./adr/0002-organize-code-by-domain-with-
 - **IDs:** UUIDv7 generated in Go (`uuid.NewV7()`), stored as `uuid` — [ADR-0003](./adr/0003-guard-invariants-in-postgres-and-orchestrate-in-go.md)
 - **Persistence / DB access:** `pgx/v5` with hand-written SQL in each domain's `repository.go`; every merchant-facing query is scoped by `merchant_id`; multi-statement work goes through the transaction helper in `internal/platform/postgres`; invariants are DB constraints (CHECK, unique / partial unique indexes, FK), never only Go checks; no stored procedures — [ADR-0003](./adr/0003-guard-invariants-in-postgres-and-orchestrate-in-go.md)
 - **Migrations:** `goose` SQL files in `migrations/`, timestamped versions (`goose create <name> sql`), each with `-- +goose Up` and `-- +goose Down` — [ADR-0003](./adr/0003-guard-invariants-in-postgres-and-orchestrate-in-go.md)
-- **Tests:** test first (red → green, `tdd: true`). Unit tests sit next to the code (`*_test.go`), table-driven, no Docker. Tests that need PostgreSQL start with `//go:build integration` and use `internal/testutil`. End-to-end scenarios live in `test/e2e/`.
+- **Tests:** test first (red → green, `tdd: true`). Unit tests sit next to the code (`*_test.go`), table-driven, no Docker. Tests that need PostgreSQL start with `//go:build integration` and use `internal/testutil`. End-to-end scenarios live in `test/e2e/`, carry `//go:build e2e` and run against the docker compose stack with `make test-e2e` (feature ADR-0008), so `make test-integration` never builds images.
 - **Config / logging:** env vars with the `PAYFLOW_` prefix, validated at start-up (fail fast); `slog` JSON logs carrying `payment_id` / `job_id` / `merchant_id` fields where known.
 - **Inter-module communication:** direct Go calls between packages through small consumer-declared interfaces; between binaries only through PostgreSQL (jobs table) and HTTP (provider calls, webhooks) — [ADR-0002](./adr/0002-organize-code-by-domain-with-three-binaries.md)
 - **Generated code:** `buf generate` writes to `gen/`; generated files are committed and never edited by hand.
