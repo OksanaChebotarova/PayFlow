@@ -39,6 +39,25 @@ func (f *fakeStore) Get(_ context.Context, id, merchantID uuid.UUID) (Payment, e
 	return f.get(id, merchantID)
 }
 
+func (f *fakeStore) ApplyOutcome(context.Context, uuid.UUID, Status) (Status, bool, error) {
+	f.t.Fatal("unexpected store ApplyOutcome")
+	return "", false, nil
+}
+
+func (f *fakeStore) SetProviderReference(context.Context, uuid.UUID, string) (string, bool, error) {
+	f.t.Fatal("unexpected store SetProviderReference")
+	return "", false, nil
+}
+
+func TestServiceApplyOutcomeRejectsNonOutcomesWithoutStore(t *testing.T) {
+	svc, _ := newTestService(t, &fakeStore{t: t})
+	for _, s := range []Status{StatusProcessing, StatusUnknown, ""} {
+		if err := svc.ApplyOutcome(context.Background(), uuid.New(), s); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ApplyOutcome(%q) = %v, want ErrInvalid", s, err)
+		}
+	}
+}
+
 func newTestService(t *testing.T, st *fakeStore) (*Service, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer

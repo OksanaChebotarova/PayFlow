@@ -64,6 +64,54 @@ func (r *Repository) Get(ctx context.Context, id, merchantID uuid.UUID) (Payment
 	return p, nil
 }
 
+// ApplyOutcome is the only status write: one UPDATE guarded by
+// status = 'processing', so PostgreSQL decides concurrent outcomes inside a
+// single statement (ADR-0005). On zero rows it reads the current status to
+// tell an already-final payment from an unknown one.
+func (r *Repository) ApplyOutcome(ctx context.Context, id uuid.UUID, outcome Status) (Status, bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE payments SET status = $2, updated_at = now() WHERE id = $1 AND status = 'processing'`,
+		id, string(outcome))
+	if err != nil {
+		return "", false, fmt.Errorf("payment repository: apply outcome: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return outcome, true, nil
+	}
+	var current string
+	err = r.pool.QueryRow(ctx, `SELECT status FROM payments WHERE id = $1`, id).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrNotFound
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("payment repository: read status: %w", err)
+	}
+	return Status(current), false, nil
+}
+
+// SetProviderReference is the only provider-reference write: set if empty.
+// On zero rows it reads the stored reference (or ErrNotFound).
+func (r *Repository) SetProviderReference(ctx context.Context, id uuid.UUID, ref string) (string, bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE payments SET provider_reference = $2, updated_at = now() WHERE id = $1 AND provider_reference IS NULL`,
+		id, ref)
+	if err != nil {
+		return "", false, fmt.Errorf("payment repository: set provider reference: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return ref, true, nil
+	}
+	var stored string
+	err = r.pool.QueryRow(ctx, `SELECT COALESCE(provider_reference, '') FROM payments WHERE id = $1`, id).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrNotFound
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("payment repository: read provider reference: %w", err)
+	}
+	return stored, false, nil
+}
+
 const paymentColumns = `id, merchant_id, amount, currency, order_id, status,
 	COALESCE(provider_reference, ''), created_at, updated_at`
 
