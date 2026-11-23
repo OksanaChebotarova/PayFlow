@@ -71,6 +71,20 @@ func (s *paymentServer) CreatePayment(ctx context.Context, req *payflowv1.Create
 	return &payflowv1.CreatePaymentResponse{Payment: toProto(p)}, nil
 }
 
+// GetPayment reads one of the calling merchant's payments (AC-07). Malformed,
+// unknown and foreign ids get the identical PAYMENT_NOT_FOUND (AC-06, AC-08).
+func (s *paymentServer) GetPayment(ctx context.Context, req *payflowv1.GetPaymentRequest) (*payflowv1.GetPaymentResponse, error) {
+	merchantID, ok := merchantIDFrom(ctx)
+	if !ok {
+		return nil, errMerchantUnknown()
+	}
+	p, err := s.payments.Get(ctx, merchantID, req.GetPaymentId())
+	if err != nil {
+		return nil, toStatus(ctx, payflowv1.PaymentService_GetPayment_FullMethodName, err)
+	}
+	return &payflowv1.GetPaymentResponse{Payment: toProto(p)}, nil
+}
+
 var statusToProto = map[payment.Status]payflowv1.PaymentStatus{
 	payment.StatusProcessing: payflowv1.PaymentStatus_PAYMENT_STATUS_PROCESSING,
 	payment.StatusSucceeded:  payflowv1.PaymentStatus_PAYMENT_STATUS_SUCCEEDED,

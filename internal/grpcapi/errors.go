@@ -22,6 +22,7 @@ const (
 	reasonMerchantUnknown = "MERCHANT_UNKNOWN"
 	reasonInvalidPayment  = "INVALID_PAYMENT"
 	reasonTryAgain        = "TRY_AGAIN"
+	reasonPaymentNotFound = "PAYMENT_NOT_FOUND"
 )
 
 // statusWithReason builds a status carrying ErrorInfo{domain, reason} and
@@ -57,6 +58,10 @@ func toStatus(ctx context.Context, method string, err error) error {
 				&errdetails.BadRequest_FieldViolation{Field: v.Field, Description: v.Description})
 		}
 		return statusWithReason(codes.InvalidArgument, "invalid payment", reasonInvalidPayment, br).Err()
+	case errors.Is(err, payment.ErrNotFound):
+		// One fixed message and no payment id, so the answer is byte-identical
+		// for malformed, unknown and foreign ids.
+		return statusWithReason(codes.NotFound, "payment not found", reasonPaymentNotFound).Err()
 	case errors.Is(err, payment.ErrTryAgain):
 		slog.WarnContext(ctx, "payment not recorded, client told to try again", "method", method, "error", err)
 		return statusWithReason(codes.Unavailable, "payment could not be recorded, try again", reasonTryAgain).Err()

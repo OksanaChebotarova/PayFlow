@@ -12,7 +12,7 @@
 | T5 | Add the conditional final-outcome update and the set-if-empty provider-reference update | infra | Ksym Owly | M | T4 | done |
 | T6 | Promote the PaymentService proto, add merchant lookup and the merchant interceptor | ports | Ksym Owly | M | T2 | done |
 | T7 | Implement the CreatePayment RPC with INVALID_PAYMENT field violations and TRY_AGAIN | ports | Ksym Owly | M | T4, T6 | done |
-| T8 | Implement the GetPayment RPC with a byte-identical PAYMENT_NOT_FOUND answer | ports | Ksym Owly | S | T4, T6 | todo |
+| T8 | Implement the GetPayment RPC with a byte-identical PAYMENT_NOT_FOUND answer | ports | Ksym Owly | S | T4, T6 | done |
 | T9 | Build the webhook package: parse a provider notification, apply or ignore it with a logged reason | app | Ksym Owly | S | T5 | todo |
 | T10 | Serve POST /v1/provider-notifications: 204 when recorded or ignored, 503 when not recorded | ports | Ksym Owly | S | T9 | todo |
 | T11 | Write the provider HTTP client that classifies a charge attempt as accepted, retryable or refused | infra | Ksym Owly | S | — | done |
