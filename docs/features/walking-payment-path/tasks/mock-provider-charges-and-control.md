@@ -9,7 +9,7 @@ files_hint: ["internal/mockprovider/router.go", "internal/mockprovider/charges.g
 owner: "Ksym Owly"
 estimate: "M"
 context_budget: "M"
-status: "todo"
+status: "done"
 ---
 
 <!-- Self-contained task. Every inlined chunk carries a provenance signature; the source always wins.
