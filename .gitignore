@@ -3,3 +3,7 @@
 
 # Go tools installed by `make tools`
 .bin/
+
+# Postman local workspace (per-developer, not shared yet)
+.postman/
+postman/
