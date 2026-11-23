@@ -1,0 +1,29 @@
+# Tracker — walking-payment-path
+
+> Status of every task in the epic. `implement` updates `done` as it commits each task.
+> States: `todo` · `in_progress` · `blocked` · `review` · `done`.
+
+| # | Task | Layer | Owner | Estimate | Blocked by | Status |
+|---|---|---|---|---|---|---|
+| T1 | Promote the staged merchants, payments and jobs migrations into live goose files | migration | Ksym Owly | S | — | todo |
+| T2 | Add the merchant seed fixture and the testutil fixture helpers | infra | Ksym Owly | S | T1 | todo |
+| T3 | Define the payment domain types, five statuses, sentinels and all-violations validation | domain | Ksym Owly | S | — | todo |
+| T4 | Implement payment Create (payment + charge job in one transaction) and merchant-scoped Get | app | Ksym Owly | M | T2, T3 | todo |
+| T5 | Add the conditional final-outcome update and the set-if-empty provider-reference update | infra | Ksym Owly | M | T4 | todo |
+| T6 | Promote the PaymentService proto, add merchant lookup and the merchant interceptor | ports | Ksym Owly | M | T2 | todo |
+| T7 | Implement the CreatePayment RPC with INVALID_PAYMENT field violations and TRY_AGAIN | ports | Ksym Owly | M | T4, T6 | todo |
+| T8 | Implement the GetPayment RPC with a byte-identical PAYMENT_NOT_FOUND answer | ports | Ksym Owly | S | T4, T6 | todo |
+| T9 | Build the webhook package: parse a provider notification, apply or ignore it with a logged reason | app | Ksym Owly | S | T5 | todo |
+| T10 | Serve POST /v1/provider-notifications: 204 when recorded or ignored, 503 when not recorded | ports | Ksym Owly | S | T9 | todo |
+| T11 | Write the provider HTTP client that classifies a charge attempt as accepted, retryable or refused | infra | Ksym Owly | S | — | todo |
+| T12 | Write the worker's jobs SQL: claim with SKIP LOCKED, reschedule after the fixed delay, close | infra | Ksym Owly | S | T2 | todo |
+| T13 | Build the worker loop: skip final payments, deliver, record acceptance, retry after the fixed delay | app | Ksym Owly | M | T5, T11, T12 | todo |
+| T14 | Give the mock provider its charge endpoint (dedupe by payment id), behaviour modes and /control routes | tests | Ksym Owly | M | — | todo |
+| T15 | Add the mock's success notifier and wire cmd/mockprovider with its notify URL and starting mode | wiring | Ksym Owly | S | T14 | todo |
+| T16 | Wire cmd/api and cmd/worker with the new services and the worker's PAYFLOW_* settings | wiring | Ksym Owly | S | T7, T8, T10, T13 | todo |
+| T17 | Make the compose stack local-only, add the seed job and the provider/notify URLs | wiring | Ksym Owly | S | T2, T15, T16 | todo |
+| T18 | Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks | tests | Ksym Owly | M | T17 | todo |
+| T19 | Add e2e scenarios for the three provider-outage shapes and for charge-once after a lost acceptance | tests | Ksym Owly | S | T18 | todo |
+| T20 | Add e2e scenarios for notification rules (unknown, final, declined/failed, malformed) and the p95 latency check | tests | Ksym Owly | S | T18 | todo |
+
+**Total:** 20 tasks, ~13.5 person-days (S ≈ 0.5 d, M ≈ 1 d).

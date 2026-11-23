@@ -1,0 +1,409 @@
+{
+  "slug": "walking-payment-path",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Promote the staged merchants, payments and jobs migrations into live goose files",
+      "layer": "migration",
+      "deps": [],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "dod": "Staged migrations are promoted to live `migrations/`, then apply and revert cleanly (`make migrate-up` / `make migrate-down`).",
+      "files_hint": [
+        "docs/features/walking-payment-path/migrations/01_create_merchants.up.sql",
+        "docs/features/walking-payment-path/migrations/01_create_merchants.down.sql",
+        "docs/features/walking-payment-path/migrations/02_create_payments.up.sql",
+        "docs/features/walking-payment-path/migrations/02_create_payments.down.sql",
+        "docs/features/walking-payment-path/migrations/03_create_jobs.up.sql",
+        "docs/features/walking-payment-path/migrations/03_create_jobs.down.sql"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/create-schema-tables.md"
+    },
+    {
+      "id": "T2",
+      "title": "Add the merchant seed fixture and the testutil fixture helpers",
+      "layer": "infra",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-05",
+        "AC-06"
+      ],
+      "dod": "`make test-integration` passes with the extended smoke test; every integration DB has both merchants.",
+      "files_hint": [
+        "internal/seed/",
+        "internal/testutil/"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/seed-fixture-and-testutil.md"
+    },
+    {
+      "id": "T3",
+      "title": "Define the payment domain types, five statuses, sentinels and all-violations validation",
+      "layer": "domain",
+      "deps": [],
+      "acs": [
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-04b"
+      ],
+      "dod": "Table-driven unit tests for AC-02, AC-03, AC-04, AC-04b and every Edge-cases row pass under `make test` (no Docker).",
+      "files_hint": [
+        "internal/payment/payment.go",
+        "internal/payment/payment_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/payment-domain-validation.md"
+    },
+    {
+      "id": "T4",
+      "title": "Implement payment Create (payment + charge job in one transaction) and merchant-scoped Get",
+      "layer": "app",
+      "deps": [
+        "T2",
+        "T3"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-15"
+      ],
+      "dod": "Integration tests for each AC above and each edge case pass under `make test-integration`; create leaves exactly one `pending` `charge` job per payment.",
+      "files_hint": [
+        "internal/payment/service.go",
+        "internal/payment/repository.go",
+        "internal/payment/repository_test.go",
+        "internal/payment/service_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/payment-create-and-get.md"
+    },
+    {
+      "id": "T5",
+      "title": "Add the conditional final-outcome update and the set-if-empty provider-reference update",
+      "layer": "infra",
+      "deps": [
+        "T4"
+      ],
+      "acs": [
+        "AC-10",
+        "AC-12",
+        "AC-12b",
+        "AC-14",
+        "AC-16"
+      ],
+      "dod": "QG-1 (a), (b), (c) integration tests and every edge case pass under `make test-integration`.",
+      "files_hint": [
+        "internal/payment/service.go",
+        "internal/payment/repository.go",
+        "internal/payment/outcome_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/payment-outcome-and-acceptance.md"
+    },
+    {
+      "id": "T6",
+      "title": "Promote the PaymentService proto, add merchant lookup and the merchant interceptor",
+      "layer": "ports",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-05"
+      ],
+      "dod": "`gen/` matches `make generate` output (CI generate check green).",
+      "files_hint": [
+        "api/proto/payflow/v1/payment_service.proto",
+        "gen/payflow/v1/",
+        "internal/merchant/",
+        "internal/grpcapi/interceptor.go",
+        "internal/grpcapi/interceptor_test.go",
+        "internal/grpcapi/server.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/merchant-contract-and-interceptor.md"
+    },
+    {
+      "id": "T7",
+      "title": "Implement the CreatePayment RPC with INVALID_PAYMENT field violations and TRY_AGAIN",
+      "layer": "ports",
+      "deps": [
+        "T4",
+        "T6"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-04b",
+        "AC-15"
+      ],
+      "dod": "Handler returns the spec'd outcome for AC-01, AC-02, AC-03, AC-04, AC-04b, AC-15 (unit + integration tests green).",
+      "files_hint": [
+        "internal/grpcapi/server.go",
+        "internal/grpcapi/errors.go",
+        "internal/grpcapi/create_payment_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/create-payment-rpc.md"
+    },
+    {
+      "id": "T8",
+      "title": "Implement the GetPayment RPC with a byte-identical PAYMENT_NOT_FOUND answer",
+      "layer": "ports",
+      "deps": [
+        "T4",
+        "T6"
+      ],
+      "acs": [
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-08"
+      ],
+      "dod": "Handler returns the spec'd outcome for AC-05 (read), AC-06, AC-07, AC-08; QG-5 byte-equality test green under `make test-integration`.",
+      "files_hint": [
+        "internal/grpcapi/server.go",
+        "internal/grpcapi/errors.go",
+        "internal/grpcapi/get_payment_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/get-payment-rpc.md"
+    },
+    {
+      "id": "T9",
+      "title": "Build the webhook package: parse a provider notification, apply or ignore it with a logged reason",
+      "layer": "app",
+      "deps": [
+        "T5"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-11",
+        "AC-12",
+        "AC-16",
+        "AC-17"
+      ],
+      "dod": "Unit tests for each AC and edge case pass under `make test`; log assertions check `event`/`reason`/`payment_id`.",
+      "files_hint": [
+        "internal/webhook/"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/webhook-notification-service.md"
+    },
+    {
+      "id": "T10",
+      "title": "Serve POST /v1/provider-notifications: 204 when recorded or ignored, 503 when not recorded",
+      "layer": "ports",
+      "deps": [
+        "T9"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-09b"
+      ],
+      "dod": "Handler returns the spec'd outcome for AC-09 and AC-09b (unit + integration tests green).",
+      "files_hint": [
+        "internal/httpapi/router.go",
+        "internal/httpapi/notifications.go",
+        "internal/httpapi/notifications_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/provider-notification-route.md"
+    },
+    {
+      "id": "T11",
+      "title": "Write the provider HTTP client that classifies a charge attempt as accepted, retryable or refused",
+      "layer": "infra",
+      "deps": [],
+      "acs": [
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "Unit tests for every classification row and edge case pass under `make test`.",
+      "files_hint": [
+        "internal/provider/"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/provider-http-client.md"
+    },
+    {
+      "id": "T12",
+      "title": "Write the worker's jobs SQL: claim with SKIP LOCKED, reschedule after the fixed delay, close",
+      "layer": "infra",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-13",
+        "AC-18"
+      ],
+      "dod": "Integration tests for each edge case pass under `make test-integration`; claim plan uses `jobs_due_idx` (optional `EXPLAIN` assertion).",
+      "files_hint": [
+        "internal/worker/repository.go",
+        "internal/worker/repository_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/worker-job-queue-sql.md"
+    },
+    {
+      "id": "T13",
+      "title": "Build the worker loop: skip final payments, deliver, record acceptance, retry after the fixed delay",
+      "layer": "app",
+      "deps": [
+        "T5",
+        "T11",
+        "T12"
+      ],
+      "acs": [
+        "AC-13",
+        "AC-14",
+        "AC-18"
+      ],
+      "dod": "Unit + integration tests for each AC and edge case pass (`make test`, `make test-integration`).",
+      "files_hint": [
+        "internal/worker/worker.go",
+        "internal/worker/worker_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/worker-delivery-loop.md"
+    },
+    {
+      "id": "T14",
+      "title": "Give the mock provider its charge endpoint (dedupe by payment id), behaviour modes and /control routes",
+      "layer": "tests",
+      "deps": [],
+      "acs": [
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "Unit tests for every mode, dedupe and control route pass under `make test` (incl. `go test -race ./internal/mockprovider/...`).",
+      "files_hint": [
+        "internal/mockprovider/router.go",
+        "internal/mockprovider/charges.go",
+        "internal/mockprovider/control.go",
+        "internal/mockprovider/state.go",
+        "internal/mockprovider/mockprovider_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/mock-provider-charges-and-control.md"
+    },
+    {
+      "id": "T15",
+      "title": "Add the mock's success notifier and wire cmd/mockprovider with its notify URL and starting mode",
+      "layer": "wiring",
+      "deps": [
+        "T14"
+      ],
+      "acs": [
+        "AC-09"
+      ],
+      "dod": "Notifier and config unit tests pass under `make test`; `go build ./cmd/mockprovider` green.",
+      "files_hint": [
+        "internal/mockprovider/notifier.go",
+        "internal/mockprovider/notifier_test.go",
+        "cmd/mockprovider/main.go",
+        "internal/config/config.go",
+        "internal/config/config_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/mock-provider-notifier.md"
+    },
+    {
+      "id": "T16",
+      "title": "Wire cmd/api and cmd/worker with the new services and the worker's PAYFLOW_* settings",
+      "layer": "wiring",
+      "deps": [
+        "T7",
+        "T8",
+        "T10",
+        "T13"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-09"
+      ],
+      "dod": "`make build`, `make test` green; config tests cover every new key.",
+      "files_hint": [
+        "cmd/api/main.go",
+        "cmd/worker/main.go",
+        "internal/config/config.go",
+        "internal/config/config_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/api-and-worker-wiring.md"
+    },
+    {
+      "id": "T17",
+      "title": "Make the compose stack local-only, add the seed job and the provider/notify URLs",
+      "layer": "wiring",
+      "deps": [
+        "T2",
+        "T15",
+        "T16"
+      ],
+      "acs": [
+        "AC-09"
+      ],
+      "dod": "`docker compose config` validates; `docker compose up --build` brings the stack up and the manual smoke shows a payment reaching `SUCCEEDED`.",
+      "files_hint": [
+        "docker-compose.yml"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/compose-local-only-stack.md"
+    },
+    {
+      "id": "T18",
+      "title": "Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks",
+      "layer": "tests",
+      "deps": [
+        "T17"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-07",
+        "AC-09"
+      ],
+      "dod": "`make test-e2e` green locally and in CI; walking-path timing assertions hold; KPI count is 0.",
+      "files_hint": [
+        "test/e2e/harness_test.go",
+        "test/e2e/walking_path_test.go",
+        "Makefile",
+        ".github/workflows/ci.yml",
+        "CLAUDE.md",
+        "docs/architecture-map.md"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/e2e-harness-and-walking-path.md"
+    },
+    {
+      "id": "T19",
+      "title": "Add e2e scenarios for the three provider-outage shapes and for charge-once after a lost acceptance",
+      "layer": "tests",
+      "deps": [
+        "T18"
+      ],
+      "acs": [
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "`make test-e2e` runs the three outage modes and the charge-once scenario green.",
+      "files_hint": [
+        "test/e2e/outage_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/e2e-outage-and-charge-once.md"
+    },
+    {
+      "id": "T20",
+      "title": "Add e2e scenarios for notification rules (unknown, final, declined/failed, malformed) and the p95 latency check",
+      "layer": "tests",
+      "deps": [
+        "T18"
+      ],
+      "acs": [
+        "AC-11",
+        "AC-12",
+        "AC-16",
+        "AC-17"
+      ],
+      "dod": "`make test-e2e` runs these scenarios green; each ignored case's log line is asserted with its `payment_id` when named.",
+      "files_hint": [
+        "test/e2e/notifications_test.go",
+        "test/e2e/latency_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/tasks/e2e-notification-rules-and-latency.md"
+    }
+  ]
+}
