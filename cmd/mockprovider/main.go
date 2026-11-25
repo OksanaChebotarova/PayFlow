@@ -4,10 +4,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -44,19 +43,12 @@ func run() error {
 	state := mockprovider.NewState(mode, time.Now)
 	notifier := mockprovider.NewNotifier(state, cfg.NotifyURL, nil)
 
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mockprovider.NewRouter(state, notifier), ReadHeaderTimeout: 5 * time.Second}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	logger.Info("mockprovider started", "http_addr", cfg.HTTPAddr, "mode", cfg.Mode, "notify_url", cfg.NotifyURL)
-
-	select {
-	case err := <-errc:
-		return fmt.Errorf("http serve: %w", err)
-	case <-ctx.Done():
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.HTTPAddr)
+	if err != nil {
+		return fmt.Errorf("mockprovider: listen: %w", err)
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	logger.Info("mockprovider started", "http_addr", cfg.HTTPAddr, "mode", cfg.Mode, "notify_url", cfg.NotifyURL)
+	if err := mockprovider.Serve(ctx, ln, mockprovider.NewRouter(state, notifier), shutdownTimeout); err != nil {
 		return err
 	}
 	logger.Info("mockprovider stopped")
