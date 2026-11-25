@@ -6,10 +6,16 @@
 //	make test-e2e
 //
 // By default the suite recreates the stack from an empty, migrated, seeded
-// database (`docker compose down -v`, `up --build -d`) and tears it down at
-// the end. PAYFLOW_E2E_REUSE_STACK=1 runs against a stack that is already up;
-// PAYFLOW_E2E_KEEP_STACK=1 leaves the stack running afterwards. Scenarios run
-// sequentially: the ports are fixed and the mock's mode is global (ADR-0007).
+// database (`docker compose down -v`, `up --build -d`) under its own compose
+// project (payflow-e2e), so it never touches the demo stack's volume, and
+// tears it down at the end. The ports are fixed, so it refuses to start while
+// anything (e.g. the demo stack) holds them. PAYFLOW_E2E_REUSE_STACK=1 runs
+// against a stack that is already up (the default compose project unless
+// PAYFLOW_E2E_PROJECT names one); PAYFLOW_E2E_KEEP_STACK=1 leaves the stack
+// running afterwards; PAYFLOW_E2E_COMPOSE_FILES adds comma-separated compose
+// override files (CI uses it for the build cache); PAYFLOW_E2E_LATENCY=1
+// enables the latency scenario. Scenarios run sequentially: the ports are
+// fixed and the mock's mode is global (ADR-0007).
 package e2e
 
 import (
@@ -20,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -61,10 +68,18 @@ var (
 	MerchantB = uuid.MustParse("01900000-0000-7000-8000-00000000000b")
 )
 
+// e2eProject is the compose project of a stack the suite creates itself.
+const e2eProject = "payflow-e2e"
+
+// publishedPorts are the loopback ports docker-compose.yml publishes.
+var publishedPorts = []string{"127.0.0.1:5432", "127.0.0.1:9090", "127.0.0.1:8080", "127.0.0.1:8081"}
+
 var stack struct {
-	root   string
-	client payflowv1.PaymentServiceClient
-	pool   *pgxpool.Pool
+	root    string
+	project string   // compose project; "" = compose's default (the demo's)
+	files   []string // compose files, base first
+	client  payflowv1.PaymentServiceClient
+	pool    *pgxpool.Pool
 
 	mu      sync.Mutex
 	created []string // payment ids created by the suite (KPI check)
@@ -79,15 +94,32 @@ func runSuite(m *testing.M) int {
 		return 1
 	}
 	stack.root = root
+	stack.files = []string{filepath.Join(root, "docker-compose.yml")}
+	for _, f := range strings.Split(os.Getenv("PAYFLOW_E2E_COMPOSE_FILES"), ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			stack.files = append(stack.files, filepath.Join(root, f))
+		}
+	}
+	reuse := os.Getenv("PAYFLOW_E2E_REUSE_STACK") == "1"
+	stack.project = os.Getenv("PAYFLOW_E2E_PROJECT")
+	if stack.project == "" && !reuse {
+		stack.project = e2eProject
+	}
 
-	if os.Getenv("PAYFLOW_E2E_REUSE_STACK") != "1" {
+	if !reuse {
+		if err := portsFree(); err != nil {
+			fmt.Fprintln(os.Stderr, "e2e:", err)
+			return 1
+		}
+		// Teardown is registered before `up`, so a half-started stack is
+		// removed too. `down -v` only touches this project's volume.
+		if os.Getenv("PAYFLOW_E2E_KEEP_STACK") != "1" {
+			defer func() { _ = compose("down", "-v", "--remove-orphans") }()
+		}
 		_ = compose("down", "-v", "--remove-orphans")
 		if err := compose("up", "--build", "-d"); err != nil {
 			fmt.Fprintln(os.Stderr, "e2e: docker compose up:", err)
 			return 1
-		}
-		if os.Getenv("PAYFLOW_E2E_KEEP_STACK") != "1" {
-			defer func() { _ = compose("down", "-v", "--remove-orphans") }()
 		}
 	}
 	if err := waitReady(readyTimeout); err != nil {
@@ -122,17 +154,42 @@ func runSuite(m *testing.M) int {
 	return code
 }
 
-// compose runs `docker compose` against the repository's compose file.
+// portsFree fails when any published port already answers: the demo stack
+// (or anything else) holds it, and `up` would fail or hit the wrong stack.
+func portsFree() error {
+	for _, addr := range publishedPorts {
+		d := net.Dialer{Timeout: 300 * time.Millisecond}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		conn, err := d.DialContext(ctx, "tcp", addr)
+		cancel()
+		if err == nil {
+			_ = conn.Close()
+			return fmt.Errorf("%s is already in use; stop the demo stack with `docker compose stop` (keeps its data) "+
+				"or run against it with PAYFLOW_E2E_REUSE_STACK=1", addr)
+		}
+	}
+	return nil
+}
+
+// compose runs `docker compose` against the suite's project and files.
 func compose(args ...string) error {
-	_, err := composeOutput(os.Stderr, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	_, err := composeOutput(ctx, os.Stderr, args...)
 	return err
 }
 
-func composeOutput(stderr io.Writer, args ...string) ([]byte, error) {
-	full := append([]string{"compose", "--project-directory", stack.root, "-f", filepath.Join(stack.root, "docker-compose.yml")}, args...)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", full...) //nolint:gosec // fixed binary; args come from this file
+// composeOutput runs `docker compose` bounded by ctx and returns its stdout.
+func composeOutput(ctx context.Context, stderr io.Writer, args ...string) ([]byte, error) {
+	full := []string{"compose", "--project-directory", stack.root}
+	if stack.project != "" {
+		full = append(full, "-p", stack.project)
+	}
+	for _, f := range stack.files {
+		full = append(full, "-f", f)
+	}
+	full = append(full, args...)
+	cmd := exec.CommandContext(ctx, "docker", full...) //nolint:gosec // fixed binary; args come from this file and env
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = stderr
@@ -159,7 +216,7 @@ func waitReady(timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for _, c := range checks {
 		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			err := c.fn(ctx)
 			cancel()
 			if err == nil {
@@ -174,8 +231,8 @@ func waitReady(timeout time.Duration) error {
 	return nil
 }
 
-func oneShotJobsDone(context.Context) error {
-	out, err := composeOutput(nil, "ps", "-a", "--format", "json", "migrate", "seed")
+func oneShotJobsDone(ctx context.Context) error {
+	out, err := composeOutput(ctx, nil, "ps", "-a", "--format", "json", "migrate", "seed")
 	if err != nil {
 		return err
 	}
@@ -244,8 +301,8 @@ func httpOK(url string) func(context.Context) error {
 	}
 }
 
-func workerReady(context.Context) error {
-	out, err := composeOutput(nil, "logs", "--no-color", "--no-log-prefix", "worker")
+func workerReady(ctx context.Context) error {
+	out, err := composeOutput(ctx, nil, "logs", "--no-color", "--no-log-prefix", "worker")
 	if err != nil {
 		return err
 	}

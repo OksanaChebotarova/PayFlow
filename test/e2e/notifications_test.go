@@ -31,7 +31,7 @@ func notification(id, outcome string) string {
 // given reason; id "" selects entries that name no payment id.
 func (s *scenario) ignoredLogs(reason, id string) int {
 	s.t.Helper()
-	out, err := composeOutput(nil, "logs", "--no-color", "--no-log-prefix", "api")
+	out, err := composeOutput(context.Background(), nil, "logs", "--no-color", "--no-log-prefix", "api")
 	if err != nil {
 		s.t.Fatalf("api logs: %v", err)
 	}

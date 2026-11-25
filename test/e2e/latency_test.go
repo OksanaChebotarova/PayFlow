@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -19,7 +20,13 @@ func p95(ds []time.Duration) time.Duration {
 // TestLatency checks the spec §6 NFRs on the local stack: create
 // acknowledged p95 ≤ 200 ms and read by id p95 ≤ 100 ms over 100 sequential
 // calls each, after a short warm-up.
+// It runs only with PAYFLOW_E2E_LATENCY=1 (make test-e2e-latency): shared CI
+// runners make latency numbers noisy, so CI runs it on a schedule, not per
+// pull request (test-plan §CI placement, SAD R6).
 func TestLatency(t *testing.T) {
+	if os.Getenv("PAYFLOW_E2E_LATENCY") != "1" {
+		t.Skip("latency scenario: set PAYFLOW_E2E_LATENCY=1 (make test-e2e-latency)")
+	}
 	s := newScenario(t)
 	for range 10 { // warm-up: connections, plans, caches
 		created, _ := s.create(MerchantA, 100, "UAH", uniqueOrderID("latency-warmup-"))

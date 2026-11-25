@@ -74,8 +74,11 @@ func TestProviderOutage(t *testing.T) {
 				if rec.Attempts[i-1].Mode == "hang" {
 					minGap += providerTimeout
 				}
-				if gap := a.ArrivedAt.Sub(rec.Attempts[i-1].ArrivedAt); gap < minGap-clockSlack {
-					t.Errorf("attempt %d arrived %v after the previous one; want ≥ %v", i, gap, minGap)
+				// Upper bound: the delay plus one worker poll and margin (test-plan
+				// NFR "2.0 s to 3.0 s"); it catches a doubled or growing delay.
+				maxGap := minGap + time.Second
+				if gap := a.ArrivedAt.Sub(rec.Attempts[i-1].ArrivedAt); gap < minGap-clockSlack || gap > maxGap+clockSlack {
+					t.Errorf("attempt %d arrived %v after the previous one; want %v to %v", i, gap, minGap, maxGap)
 				}
 			}
 			if failed < 3 {

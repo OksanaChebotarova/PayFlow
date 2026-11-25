@@ -1,0 +1,23 @@
+# CI-only override: image build layers go to the GitHub Actions cache, so the
+# e2e job does not rebuild from a cold builder every run (ADR-0008, SAD R5).
+# Used by the e2e workflow through PAYFLOW_E2E_COMPOSE_FILES; needs a buildx
+# builder and the Actions runtime token (see .github/workflows/ci.yml).
+# Locally, leave it out: plain `docker compose up --build` keeps its own cache.
+
+services:
+  migrate:
+    build:
+      cache_from: [type=gha,scope=payflow-migrate]
+      cache_to: [type=gha,scope=payflow-migrate,mode=max]
+  api:
+    build:
+      cache_from: [type=gha,scope=payflow-api]
+      cache_to: [type=gha,scope=payflow-api,mode=max]
+  worker:
+    build:
+      cache_from: [type=gha,scope=payflow-worker]
+      cache_to: [type=gha,scope=payflow-worker,mode=max]
+  mockprovider:
+    build:
+      cache_from: [type=gha,scope=payflow-mockprovider]
+      cache_to: [type=gha,scope=payflow-mockprovider,mode=max]
