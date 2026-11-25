@@ -57,8 +57,9 @@ func New(queue Queue, charger Charger, payments AcceptanceRecorder, logger *slog
 func (w *Worker) Run(ctx context.Context) error {
 	for {
 		processed, err := w.RunOnce(ctx)
-		if err != nil && ctx.Err() == nil {
-			w.log.ErrorContext(ctx, "charge attempt failed", "error", err)
+		// A failure on a claimed job is logged by RunOnce with its ids.
+		if err != nil && !processed && ctx.Err() == nil {
+			w.log.ErrorContext(ctx, "charge poll failed", "error", err)
 		}
 		if processed && err == nil {
 			continue
@@ -73,12 +74,52 @@ func (w *Worker) Run(ctx context.Context) error {
 
 // RunOnce handles at most one due charge job in one transaction that holds
 // the job row lock across the provider call (ADR-0004). It reports whether a
-// job was claimed. On an error the transaction is rolled back, so the job is
-// due again and a repeat delivery is safe (ADR-0006).
+// job was claimed. On an error the transaction is rolled back. If the
+// provider was called, the job is then pushed back by the retry delay in a
+// fresh transaction (a repeat delivery is safe, ADR-0006): left due at its
+// old time it would stay the oldest due job and block the queue.
 func (w *Worker) RunOnce(ctx context.Context) (processed bool, err error) {
+	job, claimed, called, err := w.attempt(ctx)
+	if err == nil || !claimed {
+		return claimed, err
+	}
+	attrs := []any{"job_id", job.ID, "payment_id", job.PaymentID, "error", err}
+	if called && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		if rerr := w.retryLater(ctx, job.ID); rerr != nil {
+			err = errors.Join(err, rerr)
+			attrs = append(attrs, "reschedule_error", rerr)
+		} else {
+			attrs = append(attrs, "retry_in", w.cfg.RetryDelay.String())
+		}
+	}
+	if ctx.Err() == nil {
+		w.log.ErrorContext(ctx, "charge attempt failed", attrs...)
+	}
+	return true, err
+}
+
+// retryLater reschedules a job after a failed attempt, in its own transaction.
+func (w *Worker) retryLater(ctx context.Context, jobID uuid.UUID) error {
 	tx, err := w.queue.Begin(ctx)
 	if err != nil {
-		return false, err
+		return err
+	}
+	if err := w.queue.Reschedule(ctx, tx, jobID, w.cfg.RetryDelay); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("worker: commit reschedule of job %s: %w", jobID, err)
+	}
+	return nil
+}
+
+// attempt claims and handles one job in one transaction. called reports
+// whether the provider was called.
+func (w *Worker) attempt(ctx context.Context) (job Job, claimed, called bool, err error) {
+	tx, err := w.queue.Begin(ctx)
+	if err != nil {
+		return Job{}, false, false, err
 	}
 	committed := false
 	defer func() {
@@ -89,26 +130,30 @@ func (w *Worker) RunOnce(ctx context.Context) (processed bool, err error) {
 
 	job, ok, err := w.queue.ClaimDue(ctx, tx)
 	if err != nil || !ok {
-		return false, err
+		return Job{}, false, false, err
 	}
-	if err := w.handle(ctx, tx, job); err != nil {
-		return true, err
+	if called, err = w.handle(ctx, tx, job); err != nil {
+		return job, true, called, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return true, fmt.Errorf("worker: commit job %s: %w", job.ID, err)
+		return job, true, called, fmt.Errorf("worker: commit job %s: %w", job.ID, err)
 	}
 	committed = true
-	return true, nil
+	return job, true, called, nil
 }
 
-func (w *Worker) handle(ctx context.Context, tx pgx.Tx, job Job) error {
+func (w *Worker) handle(ctx context.Context, tx pgx.Tx, job Job) (called bool, err error) {
 	if job.PaymentStatus.IsFinal() {
 		w.log.InfoContext(ctx, "charge job skipped",
 			"reason", "payment_final", "job_id", job.ID, "payment_id", job.PaymentID,
 			"payment_status", string(job.PaymentStatus))
-		return w.queue.Close(ctx, tx, job.ID, JobSkipped)
+		return false, w.queue.Close(ctx, tx, job.ID, JobSkipped)
 	}
+	return true, w.deliver(ctx, tx, job)
+}
 
+// deliver makes one provider call for job and records its result in tx.
+func (w *Worker) deliver(ctx context.Context, tx pgx.Tx, job Job) error {
 	attempt, err := w.charger.Charge(ctx, provider.ChargeRequest{
 		PaymentID: job.PaymentID, Amount: job.Amount, Currency: job.Currency,
 	})

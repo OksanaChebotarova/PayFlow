@@ -404,6 +404,100 @@
         "test/e2e/latency_test.go"
       ],
       "file": "docs/features/walking-payment-path/tasks/e2e-notification-rules-and-latency.md"
+    },
+    {
+      "id": "T21",
+      "title": "Review R3: reschedule a job whose attempt failed after the provider call, so one failing job cannot block the queue",
+      "layer": "app",
+      "deps": [
+        "T13"
+      ],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "After the provider call, a non-context error reschedules the job (attempts+1, retry delay) in a fresh transaction; the failure log carries job_id and payment_id; a two-job queue with one failing job still delivers the other.",
+      "files_hint": [
+        "internal/worker/worker.go",
+        "internal/worker/worker_test.go",
+        "internal/worker/worker_integration_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-25.md"
+    },
+    {
+      "id": "T22",
+      "title": "Review R4: reject NUL in order_id and answer a database rejection of the input as non-retryable",
+      "layer": "domain",
+      "deps": [
+        "T7"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-15"
+      ],
+      "dod": "An order_id containing U+0000 is an INVALID_PAYMENT order_id violation; a check / data-exception SQLSTATE on create is not TRY_AGAIN; connection and transaction failures still are.",
+      "files_hint": [
+        "internal/payment/payment.go",
+        "internal/payment/service.go",
+        "internal/payment/repository.go",
+        "internal/grpcapi/errors.go"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-25.md"
+    },
+    {
+      "id": "T23",
+      "title": "Review R11: release requests held in hang mode when the mock provider shuts down",
+      "layer": "tests",
+      "deps": [
+        "T15"
+      ],
+      "acs": [],
+      "dod": "Shutting the mock down with a hung request open returns promptly and exits 0.",
+      "files_hint": [
+        "internal/mockprovider/charges.go",
+        "cmd/mockprovider/main.go"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-25.md"
+    },
+    {
+      "id": "T24",
+      "title": "Review R1, R5, R8, R9, R10: e2e retry-gap upper bound, own compose project, latency off the PR job, CI layer cache, readiness timeouts",
+      "layer": "tests",
+      "deps": [
+        "T19",
+        "T20"
+      ],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "`make test-e2e` green; the AC-13 scenario fails a gap above minGap + 1 s; the suite never touches the demo stack's volume; latency runs only when enabled; CI e2e job caches image layers.",
+      "files_hint": [
+        "test/e2e/harness_test.go",
+        "test/e2e/outage_test.go",
+        "test/e2e/latency_test.go",
+        "Makefile",
+        ".github/workflows/ci.yml"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-25.md"
+    },
+    {
+      "id": "T25",
+      "title": "Review R2, R6, R7: sync the retry formula, the mock modes and the test-e2e command in the docs",
+      "layer": "docs",
+      "deps": [
+        "T24"
+      ],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "data-model, SAD §8 and events.md say clock_timestamp() + retry delay; architecture-map lists the five mock modes and /control; CLAUDE.md matches the Makefile.",
+      "files_hint": [
+        "docs/features/walking-payment-path/data-model.md",
+        "docs/features/walking-payment-path/sad.md",
+        "docs/features/walking-payment-path/contracts/events.md",
+        "docs/architecture-map.md",
+        "CLAUDE.md"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-25.md"
     }
   ]
 }

@@ -29,13 +29,22 @@ func (t *fakeTx) Rollback(context.Context) error { t.rolledBack = !t.committed; 
 type fakeQueue struct {
 	job         Job
 	due         bool
-	tx          *fakeTx
+	tx          *fakeTx   // the first transaction (the claim)
+	txs         []*fakeTx // every transaction begun, in order
 	rescheduled []time.Duration
 	closedAs    []JobStatus
 	claimErr    error
+	closeErr    error
 }
 
-func (q *fakeQueue) Begin(context.Context) (pgx.Tx, error) { q.tx = &fakeTx{}; return q.tx, nil }
+func (q *fakeQueue) Begin(context.Context) (pgx.Tx, error) {
+	tx := &fakeTx{}
+	if q.tx == nil {
+		q.tx = tx
+	}
+	q.txs = append(q.txs, tx)
+	return tx, nil
+}
 func (q *fakeQueue) ClaimDue(context.Context, pgx.Tx) (Job, bool, error) {
 	return q.job, q.due, q.claimErr
 }
@@ -49,6 +58,9 @@ func (q *fakeQueue) Reschedule(_ context.Context, _ pgx.Tx, id uuid.UUID, d time
 func (q *fakeQueue) Close(_ context.Context, _ pgx.Tx, id uuid.UUID, s JobStatus) error {
 	if id != q.job.ID {
 		panic("close of another job")
+	}
+	if q.closeErr != nil {
+		return q.closeErr
 	}
 	q.closedAs = append(q.closedAs, s)
 	return nil
@@ -210,15 +222,45 @@ func TestRunOnceAcceptedRecordsThenCloses(t *testing.T) {
 	}
 }
 
-func TestRunOnceRecordFailureLeavesJobDue(t *testing.T) {
-	q := &fakeQueue{job: newJob(payment.StatusProcessing, 0), due: true}
-	c := &fakeCharger{attempt: provider.Attempt{Class: provider.Accepted, ProviderReference: "ref-1"}}
-	w, _ := newTestWorker(q, c, &fakeRecorder{err: errors.New("db down")})
-	if _, err := w.RunOnce(context.Background()); err == nil {
-		t.Fatal("RunOnce hid the record failure")
+// A failure after the provider call must not leave the job due at its old
+// time: as the oldest due job it would win every claim and block the queue
+// (review R3). The attempt is rolled back and the job is pushed back by the
+// retry delay in a fresh transaction, like a retryable attempt.
+func TestRunOnceFailureAfterCallReschedules(t *testing.T) {
+	accepted := provider.Attempt{Class: provider.Accepted, ProviderReference: "ref-1"}
+	cases := []struct {
+		name     string
+		attempt  provider.Attempt
+		recErr   error
+		closeErr error
+	}{
+		{"record acceptance fails", accepted, errors.New("invalid byte sequence (22021)"), nil},
+		{"close as delivered fails", accepted, nil, errors.New("db down")},
+		{"close as refused fails", provider.Attempt{Class: provider.Refused, StatusCode: 400}, nil, errors.New("db down")},
 	}
-	if q.tx.committed || !q.tx.rolledBack || len(q.closedAs) != 0 {
-		t.Fatalf("committed %v rolled back %v closed %v; want rolled back so the job is due again", q.tx.committed, q.tx.rolledBack, q.closedAs)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job := newJob(payment.StatusProcessing, 0)
+			q := &fakeQueue{job: job, due: true, closeErr: tc.closeErr}
+			w, logs := newTestWorker(q, &fakeCharger{attempt: tc.attempt}, &fakeRecorder{err: tc.recErr})
+			processed, err := w.RunOnce(context.Background())
+			if err == nil || !processed {
+				t.Fatalf("RunOnce = %v, %v; want processed with the failure reported", processed, err)
+			}
+			if q.tx.committed || !q.tx.rolledBack {
+				t.Fatalf("claim tx committed %v rolled back %v; want rolled back", q.tx.committed, q.tx.rolledBack)
+			}
+			if len(q.txs) != 2 || !q.txs[1].committed {
+				t.Fatalf("transactions %d; want a second, committed one for the reschedule", len(q.txs))
+			}
+			if len(q.rescheduled) != 1 || q.rescheduled[0] != 2*time.Second {
+				t.Fatalf("rescheduled %v, want [2s]", q.rescheduled)
+			}
+			e := findLog(t, logs, "charge attempt failed")
+			if e["job_id"] != job.ID.String() || e["payment_id"] != job.PaymentID.String() || e["retry_in"] != "2s" {
+				t.Fatalf("failure log = %v; want job_id, payment_id and retry_in", e)
+			}
+		})
 	}
 }
 

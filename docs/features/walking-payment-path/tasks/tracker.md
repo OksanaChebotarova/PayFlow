@@ -25,5 +25,10 @@
 | T18 | Add the e2e harness, make test-e2e + CI job, and the walking-path scenario with its timing checks | tests | Ksym Owly | M | T17 | done |
 | T19 | Add e2e scenarios for the three provider-outage shapes and for charge-once after a lost acceptance | tests | Ksym Owly | S | T18 | done |
 | T20 | Add e2e scenarios for notification rules (unknown, final, declined/failed, malformed) and the p95 latency check | tests | Ksym Owly | S | T18 | done |
+| T21 | Review R3: reschedule a job whose attempt failed after the provider call | app | Ksym Owly | S | T13 | todo |
+| T22 | Review R4: reject NUL in order_id; database rejection of input is non-retryable | domain | Ksym Owly | S | T7 | todo |
+| T23 | Review R11: release hang-mode requests on mock shutdown | tests | Ksym Owly | S | T15 | todo |
+| T24 | Review R1, R5, R8, R9, R10: e2e gap bound, own compose project, latency gating, CI cache, readiness ctx | tests | Ksym Owly | S | T19, T20 | todo |
+| T25 | Review R2, R6, R7: docs sync (retry formula, mock modes, test-e2e command) | docs | Ksym Owly | S | T24 | todo |
 
 **Total:** 20 tasks, ~13.5 person-days (S ≈ 0.5 d, M ≈ 1 d).

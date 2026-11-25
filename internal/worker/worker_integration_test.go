@@ -26,6 +26,7 @@ type fakeProvider struct {
 	script   []int
 	requests atomic.Int32
 	ids      []string
+	nulRefID string // payment id whose acceptance carries a NUL in the reference
 }
 
 func (f *fakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,12 +41,17 @@ func (f *fakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(f.script) > 0 {
 		code, f.script = f.script[0], f.script[1:]
 	}
+	nulRef := body.PaymentID != "" && body.PaymentID == f.nulRefID
 	f.mu.Unlock()
 	if code != http.StatusOK {
 		w.WriteHeader(code)
 		return
 	}
-	_, _ = w.Write([]byte(`{"payment_id":"` + body.PaymentID + `","provider_reference":"ref-` + body.PaymentID + `"}`))
+	ref := "ref-" + body.PaymentID
+	if nulRef {
+		ref = `ref\u0000` + body.PaymentID // valid JSON, rejected by PostgreSQL text (22021)
+	}
+	_, _ = w.Write([]byte(`{"payment_id":"` + body.PaymentID + `","provider_reference":"` + ref + `"}`))
 }
 
 func setup(t *testing.T, script ...int) (*testutil.Postgres, *worker.Worker, *fakeProvider, *payment.Service) {
@@ -136,6 +142,43 @@ func TestWorkerRefusedClosesAndLeavesProcessing(t *testing.T) {
 	}
 	if got, _ := payments.Get(context.Background(), testutil.MerchantA, created.ID.String()); got.Status != payment.StatusProcessing {
 		t.Fatalf("payment status = %s", got.Status)
+	}
+}
+
+// Review R3: a job whose acceptance can never be recorded is pushed back by
+// the retry delay, so a younger job behind it is still delivered.
+func TestWorkerFailingJobDoesNotBlockTheQueue(t *testing.T) {
+	db, w, fp, payments := setup(t)
+	stuck, err := payments.Create(context.Background(), testutil.MerchantA, payment.Input{Amount: 10, Currency: "UAH", OrderID: "stuck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp.mu.Lock()
+	fp.nulRefID = stuck.ID.String()
+	fp.mu.Unlock()
+	behind, err := payments.Create(context.Background(), testutil.MerchantA, payment.Input{Amount: 10, Currency: "UAH", OrderID: "behind"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = w.Run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if s, _, _ := jobState(t, db, behind.ID); s == "delivered" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the job behind a failing one was not delivered within 3s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	status, attempts, _ := jobState(t, db, stuck.ID)
+	if status != "pending" || attempts < 1 {
+		t.Fatalf("failing job = %s/%d; want pending with its failed attempts counted", status, attempts)
 	}
 }
 
