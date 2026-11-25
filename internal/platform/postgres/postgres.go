@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -65,6 +66,13 @@ const (
 // optionally on a specific constraint (pass "" to match any).
 func IsUniqueViolation(err error, constraint string) bool {
 	return hasCode(err, codeUniqueViolation, constraint)
+}
+
+// IsDataException reports whether err is a data exception (SQLSTATE class
+// 22), e.g. a NUL byte in text (22021) or a value too long (22001).
+func IsDataException(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
 }
 
 // IsCheckViolation reports whether err is a CHECK-constraint violation,

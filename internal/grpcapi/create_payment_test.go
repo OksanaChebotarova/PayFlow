@@ -143,6 +143,7 @@ func TestCreatePaymentErrorMapping(t *testing.T) {
 	}{
 		{"try again", fmt.Errorf("%w: tx aborted", payment.ErrTryAgain), codes.Unavailable, "TRY_AGAIN"},
 		{"unexpected", errors.New("pq: secret internals"), codes.Internal, ""},
+		{"rejected by the store", fmt.Errorf("%w: 22021", payment.ErrStoreRejected), codes.Internal, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

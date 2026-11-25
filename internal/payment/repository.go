@@ -43,8 +43,12 @@ func (r *Repository) Create(ctx context.Context, p Payment, jobID uuid.UUID) (Pa
 		return nil
 	})
 	if err != nil {
-		// Input was validated in Go (authoritative); a CHECK firing here is a
-		// backstop, so any failure is reported as "not recorded".
+		// Input was validated in Go (authoritative). A CHECK on payments or a
+		// data exception firing here is the backstop refusing the data itself,
+		// which a retry cannot fix; anything else means "not recorded".
+		if isRejectedData(err) {
+			return Payment{}, fmt.Errorf("payment repository: create: %w: %w", ErrStoreRejected, err)
+		}
 		return Payment{}, fmt.Errorf("payment repository: create: %w", err)
 	}
 	return p, nil
@@ -124,4 +128,25 @@ func scanPayment(row pgx.Row) (Payment, error) {
 		&p.ProviderReference, &p.CreatedAt, &p.UpdatedAt)
 	p.Status = Status(status)
 	return p, err
+}
+
+// paymentsChecks are the CHECK constraints on payments that mirror the Go
+// input rules (migrations/20261123120100_create_payments.sql).
+var paymentsChecks = []string{
+	"payments_amount_check", "payments_currency_check", "payments_order_id_check",
+	"payments_status_check", "payments_provider_reference_check",
+}
+
+// isRejectedData reports whether err is the database refusing the payment's
+// data: a payments CHECK or a data exception (SQLSTATE class 22).
+func isRejectedData(err error) bool {
+	if postgres.IsDataException(err) {
+		return true
+	}
+	for _, c := range paymentsChecks {
+		if postgres.IsCheckViolation(err, c) {
+			return true
+		}
+	}
+	return false
 }

@@ -29,6 +29,10 @@ var (
 	// ErrTryAgain means the payment could not be recorded together with its
 	// charge job; nothing was created and the caller may retry.
 	ErrTryAgain = errors.New("payment: could not be recorded, try again")
+	// ErrStoreRejected means the database refused the payment's data (a
+	// CHECK on payments or a data exception) although Go validation passed;
+	// a retry would be refused the same way, so it is not ErrTryAgain.
+	ErrStoreRejected = errors.New("payment: rejected by the store")
 )
 
 // Status is one of the five payment statuses of the contract.
@@ -144,7 +148,8 @@ func (in Input) Validate() error {
 }
 
 func validOrderID(id string) bool {
-	if utf8.RuneCountInString(id) > MaxOrderIDRunes {
+	// PostgreSQL text cannot hold a NUL byte, so it could never be stored.
+	if utf8.RuneCountInString(id) > MaxOrderIDRunes || strings.ContainsRune(id, 0) {
 		return false
 	}
 	return strings.IndexFunc(id, func(r rune) bool { return !unicode.IsSpace(r) }) >= 0

@@ -40,6 +40,7 @@ func TestValidate(t *testing.T) {
 		{"order id 64 Cyrillic runes", with(func(in *Input) { in.OrderID = strings.Repeat("я", 64) }), nil},
 		{"order id 65 Cyrillic runes", with(func(in *Input) { in.OrderID = strings.Repeat("я", 65) }), []Violation{{"order_id", orderIDMsg}}},
 		{"order id padded", with(func(in *Input) { in.OrderID = "  a  " }), nil},
+		{"order id with NUL", with(func(in *Input) { in.OrderID = "a\x00b" }), []Violation{{"order_id", orderIDMsg}}},
 		{"all three invalid in field order", Input{Amount: 0, Currency: "uah", OrderID: ""}, []Violation{
 			{"amount", amountMsg}, {"currency", currencyMsg}, {"order_id", orderIDMsg},
 		}},

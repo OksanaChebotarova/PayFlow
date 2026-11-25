@@ -2,6 +2,7 @@ package payment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -82,6 +83,9 @@ func (s *Service) Create(ctx context.Context, merchantID uuid.UUID, in Input) (P
 		OrderID:    in.OrderID,
 		Status:     StatusProcessing,
 	}, jobID)
+	if errors.Is(err, ErrStoreRejected) {
+		return Payment{}, fmt.Errorf("payment: create: %w", err)
+	}
 	if err != nil {
 		return Payment{}, fmt.Errorf("%w: %w", ErrTryAgain, err)
 	}

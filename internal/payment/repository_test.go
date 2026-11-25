@@ -122,3 +122,27 @@ func TestCreateWithoutChargeJobCreatesNothing(t *testing.T) {
 		t.Fatalf("payments %d → %d: a payment exists without its charge job", before, after)
 	}
 }
+
+// Review R4: input that slipped past Go validation but that PostgreSQL
+// refuses (a CHECK on payments, or a data exception such as a NUL byte) is
+// ErrStoreRejected, not "try again": a retry would be refused the same way.
+func TestRepositoryCreateRejectedInputIsNotTryAgain(t *testing.T) {
+	db := testutil.NewPostgres(t)
+	repo := payment.NewRepository(db.Pool)
+	ctx := context.Background()
+	for name, orderID := range map[string]string{
+		"NUL byte":      "a\x00b",
+		"over 64 runes": strings.Repeat("x", 65),
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, _ := uuid.NewV7()
+			jobID, _ := uuid.NewV7()
+			_, err := repo.Create(ctx, payment.Payment{
+				ID: id, MerchantID: testutil.MerchantA, Amount: 1, Currency: "UAH", OrderID: orderID, Status: payment.StatusProcessing,
+			}, jobID)
+			if !errors.Is(err, payment.ErrStoreRejected) {
+				t.Fatalf("err = %v, want ErrStoreRejected", err)
+			}
+		})
+	}
+}

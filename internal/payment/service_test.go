@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -116,6 +117,17 @@ func TestServiceCreateStoreFailureIsTryAgain(t *testing.T) {
 	_, err := svc.Create(context.Background(), uuid.New(), Input{Amount: 1, Currency: "USD", OrderID: "o"})
 	if !errors.Is(err, ErrTryAgain) || !errors.Is(err, cause) {
 		t.Fatalf("err = %v, want ErrTryAgain wrapping the cause", err)
+	}
+}
+
+// Review R4: input the database refuses will be refused again, so it is
+// not answered "try again".
+func TestServiceCreateStoreRejectionIsNotTryAgain(t *testing.T) {
+	cause := fmt.Errorf("%w: invalid byte sequence", ErrStoreRejected)
+	svc, _ := newTestService(t, &fakeStore{t: t, createErr: cause})
+	_, err := svc.Create(context.Background(), uuid.New(), Input{Amount: 1, Currency: "USD", OrderID: "o"})
+	if errors.Is(err, ErrTryAgain) || !errors.Is(err, ErrStoreRejected) {
+		t.Fatalf("err = %v, want ErrStoreRejected and not ErrTryAgain", err)
 	}
 }
 
