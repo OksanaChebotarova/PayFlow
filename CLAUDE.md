@@ -12,7 +12,7 @@ must follow. If the two ever disagree, the map wins — fix this file.
 | Build | `make build` (`go build ./...`) |
 | Unit tests (no Docker) | `make test` (`go test ./...`) |
 | Integration tests (Docker) | `make test-integration` (`go test -tags=integration -count=1 ./...`) |
-| End-to-end tests (Docker Compose) | `make test-e2e` (`go test -tags=e2e ./test/e2e/...`; recreates the compose stack) |
+| End-to-end tests (Docker Compose) | `make test-e2e` (`go test -tags=e2e -count=1 -p 1 -timeout 20m ./test/e2e/...`; recreates the stack under its own compose project `payflow-e2e`, refuses to run while the demo stack holds the ports); `make test-e2e-latency` for the p95 scenario |
 | Lint | `make lint` (golangci-lint, config `.golangci.yml`) |
 | Regenerate gRPC code | `make generate` (buf; commit the `gen/` diff) |
 | Migrations | `make migrate-up` / `make migrate-down` (goose, `PAYFLOW_DATABASE_URL`) |

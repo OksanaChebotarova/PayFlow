@@ -49,7 +49,7 @@ C4Container
     System_Ext(provider, "Payment provider", "Played by the mock provider in tests and demo")
     Container(api, "api", "Go, gRPC + chi", "Merchant gRPC API and provider webhook intake")
     Container(worker, "worker", "Go", "Claims jobs, calls the provider, runs status checks")
-    Container(mock, "mockprovider", "Go, HTTP", "Fake provider with scripted failure scenarios")
+    Container(mock, "mockprovider", "Go, HTTP", "Fake provider: behaviour modes switched through /control")
     ContainerDb(db, "PostgreSQL", "PostgreSQL", "Merchants, payments, jobs, processed webhook events")
     Rel(merchant, api, "Creates and reads payments", "gRPC")
     Rel(api, db, "Writes payment and job in one transaction", "pgx")
@@ -79,7 +79,7 @@ Package-by-domain layout — [ADR-0002](./adr/0002-organize-code-by-domain-with-
 | webhook | `internal/webhook/` | service + repository | `internal/httpapi` (new) | Applies provider notifications to payments; signature check and processed `event_id` dedupe arrive with roadmap step 6 |
 | provider | `internal/provider/` | client | `internal/worker` (new) | Provider interface + HTTP client used by the worker |
 | worker | `internal/worker/` | runtime | `cmd/worker/main.go` (new) | Job claiming, leases, retries with back-off, status checks |
-| mockprovider | `internal/mockprovider/` | fake service | `cmd/mockprovider/main.go` (new) | Scripted scenarios: success, decline, timeout, delay, timeout-but-charged |
+| mockprovider | `internal/mockprovider/` | fake service | `cmd/mockprovider/main.go` (new) | Behaviour modes `notify` / `silent` / `unavailable` / `drop` / `hang`, switched through `/control` (walking-payment-path ADR-0007); later steps add decline and late-notification scenarios |
 | test helpers | `internal/testutil/` | test | integration tests (new) | Testcontainers PostgreSQL, applies migrations |
 | e2e tests | `test/e2e/` | test | `make test-e2e` (`//go:build e2e`) | Full-path and headline failure scenarios against the docker compose stack (all three binaries) |
 | migrations | `migrations/` | schema | `goose` (new) | Timestamped SQL migrations |
