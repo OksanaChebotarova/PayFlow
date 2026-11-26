@@ -5,14 +5,18 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 3 * * *" # nightly: the latency scenario (test-plan §CI placement)
+    # Nightly full run on purpose: ci + e2e as on a push, plus the latency
+    # scenario (test-plan §CI placement); nightly e2e runs feed the spec §7 KPI (20 of 20 consecutive runs green).
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# The event is part of the group, so a push to main never cancels the
+# nightly run on the same ref (and the other way round).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -91,3 +95,8 @@ jobs:
         run: make test-e2e-latency
         env:
           PAYFLOW_E2E_COMPOSE_FILES: docker-compose.ci.yml
+          PAYFLOW_E2E_KEEP_STACK: "1" # keep containers so the next step can print their logs
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -p payflow-e2e logs --no-color --tail 200
