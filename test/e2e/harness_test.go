@@ -107,16 +107,25 @@ func runSuite(m *testing.M) int {
 	}
 
 	if !reuse {
+		// A stack a previous run left behind (go test timeout, a panic,
+		// PAYFLOW_E2E_KEEP_STACK=1) holds the ports; remove it first so only a
+		// stack of another project makes the probe refuse. Only the suite's own
+		// project is removed unprobed: an overridden project might be the demo.
+		if stack.project == e2eProject {
+			_ = compose("down", "-v", "--remove-orphans")
+		}
 		if err := portsFree(); err != nil {
 			fmt.Fprintln(os.Stderr, "e2e:", err)
 			return 1
+		}
+		if stack.project != e2eProject {
+			_ = compose("down", "-v", "--remove-orphans")
 		}
 		// Teardown is registered before `up`, so a half-started stack is
 		// removed too. `down -v` only touches this project's volume.
 		if os.Getenv("PAYFLOW_E2E_KEEP_STACK") != "1" {
 			defer func() { _ = compose("down", "-v", "--remove-orphans") }()
 		}
-		_ = compose("down", "-v", "--remove-orphans")
 		if err := compose("up", "--build", "-d"); err != nil {
 			fmt.Fprintln(os.Stderr, "e2e: docker compose up:", err)
 			return 1
@@ -164,8 +173,9 @@ func portsFree() error {
 		cancel()
 		if err == nil {
 			_ = conn.Close()
-			return fmt.Errorf("%s is already in use; stop the demo stack with `docker compose stop` (keeps its data) "+
-				"or run against it with PAYFLOW_E2E_REUSE_STACK=1", addr)
+			return fmt.Errorf("%s is already in use by another stack; stop the demo stack with `docker compose stop` (keeps its data), "+
+				"remove a leftover e2e stack with `docker compose -p "+e2eProject+" down -v`, "+
+				"or run against a running stack with PAYFLOW_E2E_REUSE_STACK=1", addr)
 		}
 	}
 	return nil
@@ -190,6 +200,9 @@ func composeOutput(ctx context.Context, stderr io.Writer, args ...string) ([]byt
 	}
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "docker", full...) //nolint:gosec // fixed binary; args come from this file and env
+	// Cancelling kills docker only; a compose plugin child still holding the
+	// output pipe must not keep Wait blocked past ctx.
+	cmd.WaitDelay = 5 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = stderr
