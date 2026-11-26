@@ -48,6 +48,9 @@ func chargeHandler(st *State, n Notifier) http.HandlerFunc {
 		case ModeHang:
 			st.charge(id)
 			<-r.Context().Done()
+			// Released by the client or by shutdown: still never reply, or net/http
+			// would send an empty 200 for a recorded charge.
+			dropConnection(w)
 		case ModeNotify, ModeSilent:
 			ref := st.charge(id)
 			w.Header().Set("Content-Type", "application/json")

@@ -26,12 +26,14 @@ func TestServeReleasesHungRequestOnShutdown(t *testing.T) {
 	id := uuid.New()
 	body := []byte(`{"payment_id":"` + id.String() + `","amount":10,"currency":"UAH"}`)
 	reqDone := make(chan struct{})
+	var status int // 0 = no response, as hang mode promises (review N8)
 	go func() {
 		defer close(reqDone)
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+ln.Addr().String()+"/v1/charges", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
+			status = resp.StatusCode
 			_ = resp.Body.Close()
 		}
 	}()
@@ -57,4 +59,7 @@ func TestServeReleasesHungRequestOnShutdown(t *testing.T) {
 		t.Fatal("Serve did not return within 3s of cancel while a request hung")
 	}
 	<-reqDone
+	if status != 0 {
+		t.Fatalf("released hung request was answered %d; hang mode must never reply", status)
+	}
 }
