@@ -30,5 +30,10 @@
 | T23 | Review R11: release hang-mode requests on mock shutdown | tests | Ksym Owly | S | T15 | done |
 | T24 | Review R1, R5, R8, R9, R10: e2e gap bound, own compose project, latency gating, CI cache, readiness ctx | tests | Ksym Owly | S | T19, T20 | done |
 | T25 | Review R2, R6, R7: docs sync (retry formula, mock modes, test-e2e command) | docs | Ksym Owly | S | T24 | done |
+| T26 | Review N6, N7: guarded post-failure reschedule; failure-branch tests | app | Ksym Owly | S | T21 | done |
+| T27 | Review N8: no reply to a hang-mode request released on shutdown | tests | Ksym Owly | S | T23 | done |
+| T28 | Review N1, N2, N3: clear a leftover e2e stack before the port probe; bound every docker call | tests | Ksym Owly | S | T24 | done |
+| T29 | Review N4, N5: nightly run out of the push concurrency group; latency-job diagnostics | tests | Ksym Owly | S | T24 | done |
+| T30 | Review N9, N10, N11: NUL rule in the contract; post-failure retry in SAD and ADR-0004; task-card formula | docs | Ksym Owly | S | T22, T26 | done |
 
-**Total:** 25 tasks (T21–T25 from review 2026-11-25), ~16 person-days (S ≈ 0.5 d, M ≈ 1 d).
+**Total:** 30 tasks (T21–T25 from review 2026-11-25, T26–T30 from review 2026-11-26), ~18.5 person-days (S ≈ 0.5 d, M ≈ 1 d).
