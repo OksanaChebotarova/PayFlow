@@ -44,8 +44,8 @@ ORDER BY next_attempt_at
 LIMIT 1
 FOR UPDATE SKIP LOCKED`
 
-// Repository is the queue SQL. Every method runs in the caller's
-// transaction, which holds the job row lock across the provider call.
+// Repository is the queue SQL. Every method but RetryAfterFailure runs in the
+// caller's transaction, which holds the job row lock across the provider call.
 type Repository struct {
 	pool *pgxpool.Pool
 }
@@ -96,6 +96,25 @@ func (r *Repository) Reschedule(ctx context.Context, tx pgx.Tx, jobID uuid.UUID,
 		return fmt.Errorf("worker repository: reschedule %s: %w", jobID, err)
 	}
 	return nil
+}
+
+// RetryAfterFailure pushes a job back by delay after an attempt that failed
+// after the provider call and was rolled back. It runs on its own, outside
+// any claim transaction, and touches the job only while it is still pending,
+// due and unlocked: SKIP LOCKED means it never waits on another worker that
+// claimed the job meanwhile, and the due check leaves a job alone that a
+// commit whose answer was lost already rescheduled. ok is false when the job
+// was left alone.
+func (r *Repository) RetryAfterFailure(ctx context.Context, jobID uuid.UUID, delay time.Duration) (bool, error) {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE jobs SET attempts = attempts + 1, next_attempt_at = clock_timestamp() + $2::interval, updated_at = now()
+		 WHERE id = (SELECT id FROM jobs
+		             WHERE id = $1 AND status = 'pending' AND next_attempt_at <= now()
+		             FOR UPDATE SKIP LOCKED)`, jobID, delay)
+	if err != nil {
+		return false, fmt.Errorf("worker repository: retry %s after failure: %w", jobID, err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // Close moves the job to a closed status. Delivered and refused count the

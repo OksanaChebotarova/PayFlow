@@ -498,6 +498,92 @@
         "CLAUDE.md"
       ],
       "file": "docs/features/walking-payment-path/_review/review-2026-11-25.md"
+    },
+    {
+      "id": "T26",
+      "title": "Review N6, N7: guard the post-failure reschedule to pending, unlocked jobs; test the commit, reschedule and skip-close failure branches",
+      "layer": "app",
+      "deps": [
+        "T21"
+      ],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "A post-failure reschedule never waits on another worker's row lock and never touches a closed job; unit tests cover a failed claim commit (rescheduled), a failed reschedule (joined error, reschedule_error logged) and a failed skip-close (not rescheduled); integration test pins the guard.",
+      "files_hint": [
+        "internal/worker/worker.go",
+        "internal/worker/repository.go",
+        "internal/worker/worker_test.go",
+        "internal/worker/worker_integration_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-26.md"
+    },
+    {
+      "id": "T27",
+      "title": "Review N8: a hang-mode request released on shutdown gets no reply",
+      "layer": "tests",
+      "deps": [
+        "T23"
+      ],
+      "acs": [],
+      "dod": "A hung charge released by shutdown has its connection dropped; the client never sees a status line.",
+      "files_hint": [
+        "internal/mockprovider/charges.go",
+        "internal/mockprovider/serve_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-26.md"
+    },
+    {
+      "id": "T28",
+      "title": "Review N1, N2, N3: remove a leftover e2e stack before the port probe; bound every docker call",
+      "layer": "tests",
+      "deps": [
+        "T24"
+      ],
+      "acs": [],
+      "dod": "A leftover payflow-e2e stack is torn down before the port probe; the probe message names both the demo and the e2e commands; ignoredLogs has a timeout; docker commands set WaitDelay.",
+      "files_hint": [
+        "test/e2e/harness_test.go",
+        "test/e2e/notifications_test.go"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-26.md"
+    },
+    {
+      "id": "T29",
+      "title": "Review N4, N5: keep scheduled runs out of the push concurrency group; keep latency-job diagnostics",
+      "layer": "tests",
+      "deps": [
+        "T24"
+      ],
+      "acs": [],
+      "dod": "A push to main does not cancel the nightly run; the nightly full run is documented; the latency job keeps the stack and prints its logs on failure.",
+      "files_hint": [
+        ".github/workflows/ci.yml"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-26.md"
+    },
+    {
+      "id": "T30",
+      "title": "Review N9, N10, N11: NUL rule in the order_id contract; second transaction after a failed attempt in SAD and ADR-0004; retry formula in the task card",
+      "layer": "docs",
+      "deps": [
+        "T22",
+        "T26"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-13"
+      ],
+      "dod": "Both protos say order_id must not contain U+0000 and gen/ is regenerated; SAD §8 and flow 2 and ADR-0004 describe the fresh-transaction reschedule; the task card says clock_timestamp() + retry delay.",
+      "files_hint": [
+        "api/proto/payflow/v1/payment_service.proto",
+        "docs/features/walking-payment-path/contracts/payflow/v1/payment_service.proto",
+        "gen/",
+        "docs/features/walking-payment-path/sad.md",
+        "docs/features/walking-payment-path/adr/",
+        "docs/features/walking-payment-path/tasks/worker-job-queue-sql.md"
+      ],
+      "file": "docs/features/walking-payment-path/_review/review-2026-11-26.md"
     }
   ]
 }

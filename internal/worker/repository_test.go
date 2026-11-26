@@ -168,6 +168,59 @@ func TestQueue(t *testing.T) {
 		}
 	})
 
+	// After a failed attempt the claim transaction is rolled back, so the job
+	// is due and unlocked again; another worker may hold or close it before
+	// the retry lands (review N7).
+	t.Run("retry after failure reschedules a due pending job", func(t *testing.T) {
+		clearJobs(t, db)
+		id := testutil.InsertChargeJob(t, db.Pool, testutil.InsertPayment(t, db.Pool, testutil.PaymentFixture{}), testutil.JobFixture{Attempts: 1})
+		ok, err := repo.RetryAfterFailure(ctx, id, 2*time.Second)
+		if err != nil || !ok {
+			t.Fatalf("RetryAfterFailure = %v, %v; want rescheduled", ok, err)
+		}
+		if got := readJob(t, db, id); got.status != "pending" || got.attempts != 2 || got.dueIn < 1500*time.Millisecond || got.dueIn > 2*time.Second {
+			t.Fatalf("after retry = %+v", got)
+		}
+	})
+
+	t.Run("retry after failure does not wait on a job another worker holds", func(t *testing.T) {
+		clearJobs(t, db)
+		id := testutil.InsertChargeJob(t, db.Pool, testutil.InsertPayment(t, db.Pool, testutil.PaymentFixture{}), testutil.JobFixture{Attempts: 1})
+		other := begin(t, db)
+		if _, ok, err := repo.ClaimDue(ctx, other); !ok || err != nil {
+			t.Fatalf("other worker's claim: %v %v", ok, err)
+		}
+		short, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		ok, err := repo.RetryAfterFailure(short, id, 2*time.Second)
+		if err != nil || ok {
+			t.Fatalf("RetryAfterFailure = %v, %v; want skipped at once, not a wait on the row lock", ok, err)
+		}
+		_ = other.Rollback(ctx)
+		if got := readJob(t, db, id); got.attempts != 1 || got.dueIn > 0 {
+			t.Fatalf("held job changed: %+v", got)
+		}
+	})
+
+	t.Run("retry after failure leaves closed and already rescheduled jobs alone", func(t *testing.T) {
+		clearJobs(t, db)
+		for _, f := range []testutil.JobFixture{
+			{Status: "delivered", Attempts: 1, NextAttemptIn: -time.Minute},
+			{Status: "refused", Attempts: 1, NextAttemptIn: -time.Minute},
+			{Attempts: 1, NextAttemptIn: time.Minute}, // rescheduled by a commit the client saw fail
+		} {
+			id := testutil.InsertChargeJob(t, db.Pool, testutil.InsertPayment(t, db.Pool, testutil.PaymentFixture{}), f)
+			before := readJob(t, db, id)
+			ok, err := repo.RetryAfterFailure(ctx, id, 2*time.Second)
+			if err != nil || ok {
+				t.Fatalf("%+v: RetryAfterFailure = %v, %v; want skipped", f, ok, err)
+			}
+			if got := readJob(t, db, id); got.status != before.status || got.attempts != before.attempts {
+				t.Fatalf("%+v: job changed to %+v", f, got)
+			}
+		}
+	})
+
 	t.Run("close sets a closed status; skipped does not count an attempt", func(t *testing.T) {
 		for _, tc := range []struct {
 			status       worker.JobStatus

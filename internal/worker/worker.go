@@ -20,6 +20,7 @@ type Queue interface {
 	ClaimDue(ctx context.Context, tx pgx.Tx) (Job, bool, error)
 	Reschedule(ctx context.Context, tx pgx.Tx, jobID uuid.UUID, delay time.Duration) error
 	Close(ctx context.Context, tx pgx.Tx, jobID uuid.UUID, status JobStatus) error
+	RetryAfterFailure(ctx context.Context, jobID uuid.UUID, delay time.Duration) (bool, error)
 }
 
 // Charger delivers one charge request (implemented by *provider.Client).
@@ -76,8 +77,9 @@ func (w *Worker) Run(ctx context.Context) error {
 // the job row lock across the provider call (ADR-0004). It reports whether a
 // job was claimed. On an error the transaction is rolled back. If the
 // provider was called, the job is then pushed back by the retry delay in a
-// fresh transaction (a repeat delivery is safe, ADR-0006): left due at its
-// old time it would stay the oldest due job and block the queue.
+// fresh statement (a repeat delivery is safe, ADR-0006): left due at its
+// old time it would stay the oldest due job and block the queue. That
+// statement skips a job another worker holds or has moved on.
 func (w *Worker) RunOnce(ctx context.Context) (processed bool, err error) {
 	job, claimed, called, err := w.attempt(ctx)
 	if err == nil || !claimed {
@@ -85,10 +87,15 @@ func (w *Worker) RunOnce(ctx context.Context) (processed bool, err error) {
 	}
 	attrs := []any{"job_id", job.ID, "payment_id", job.PaymentID, "error", err}
 	if called && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
-		if rerr := w.retryLater(ctx, job.ID); rerr != nil {
+		switch ok, rerr := w.queue.RetryAfterFailure(ctx, job.ID, w.cfg.RetryDelay); {
+		case rerr != nil:
 			err = errors.Join(err, rerr)
 			attrs = append(attrs, "reschedule_error", rerr)
-		} else {
+		case !ok:
+			// Held by another worker, closed, or already pushed back by a
+			// commit whose answer was lost: nothing to do.
+			attrs = append(attrs, "retry_skipped", "job_not_due")
+		default:
 			attrs = append(attrs, "retry_in", w.cfg.RetryDelay.String())
 		}
 	}
@@ -96,22 +103,6 @@ func (w *Worker) RunOnce(ctx context.Context) (processed bool, err error) {
 		w.log.ErrorContext(ctx, "charge attempt failed", attrs...)
 	}
 	return true, err
-}
-
-// retryLater reschedules a job after a failed attempt, in its own transaction.
-func (w *Worker) retryLater(ctx context.Context, jobID uuid.UUID) error {
-	tx, err := w.queue.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	if err := w.queue.Reschedule(ctx, tx, jobID, w.cfg.RetryDelay); err != nil {
-		_ = tx.Rollback(context.WithoutCancel(ctx))
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("worker: commit reschedule of job %s: %w", jobID, err)
-	}
-	return nil
 }
 
 // attempt claims and handles one job in one transaction. called reports
