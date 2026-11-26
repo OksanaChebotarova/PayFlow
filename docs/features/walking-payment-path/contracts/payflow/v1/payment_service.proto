@@ -108,8 +108,8 @@ message CreatePaymentRequest {
   // Required. Exactly "UAH", "USD" or "EUR", upper case; "uah" is invalid
   // (AC-03, ADR-0009).
   string currency = 2;
-  // Required. 1 .. 64 Unicode code points, not made only of whitespace;
-  // stored exactly as sent. Must not contain personal data (AC-04, spec §6.1).
+  // Required. 1 .. 64 Unicode code points, not made only of whitespace,
+  // with no U+0000; stored exactly as sent. Must not contain personal data (AC-04, spec §6.1).
   string order_id = 3;
 }
 

@@ -37,7 +37,7 @@ The worker must notice a new charge request quickly and deliver it to the provid
 ## Consequences
 
 **Positive**
-- Simple: one query shape, one transaction per attempt; `SKIP LOCKED` already lets several workers share the table.
+- Simple: one query shape, one transaction per attempt; `SKIP LOCKED` already lets several workers share the table. (Amended 2026-11-26, review N10: an attempt that fails after the provider call is rolled back and then rescheduled by one extra statement, which also uses `SKIP LOCKED` and touches the job only while it is still pending and due. The decision is unchanged.)
 - A worker crash mid-call rolls back the claim; the job is retried and the provider answers the repeat with the original acceptance (AC-14).
 - Only the job row is locked. The payment row is read without a lock, so a notification arriving during the call proceeds at once (AC-10).
 

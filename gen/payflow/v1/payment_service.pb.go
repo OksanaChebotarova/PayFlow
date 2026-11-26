@@ -183,8 +183,8 @@ type CreatePaymentRequest struct {
 	// Required. Exactly "UAH", "USD" or "EUR", upper case; "uah" is invalid
 	// (AC-03, ADR-0009).
 	Currency string `protobuf:"bytes,2,opt,name=currency,proto3" json:"currency,omitempty"`
-	// Required. 1 .. 64 Unicode code points, not made only of whitespace;
-	// stored exactly as sent. Must not contain personal data (AC-04, spec §6.1).
+	// Required. 1 .. 64 Unicode code points, not made only of whitespace,
+	// with no U+0000; stored exactly as sent. Must not contain personal data (AC-04, spec §6.1).
 	OrderId       string `protobuf:"bytes,3,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -226,7 +226,11 @@ sequenceDiagram
             W->>DB: store provider reference if none, log a conflict if it differs, close job as delivered
         end
     end
-    W->>DB: commit, which releases the job row lock
+    alt recording, closing or commit succeeds
+        W->>DB: commit, which releases the job row lock
+    else it fails after the provider call
+        W->>DB: roll back, then in a separate statement count the attempt, next attempt in 2 s, only if the job is still pending, due and unlocked
+    end
 ```
 
 How the worker classifies a delivery attempt (`internal/provider` returns the class, `internal/worker` acts on it):
@@ -524,7 +528,7 @@ The repo's conventions apply unchanged ([`CLAUDE.md`](../../../CLAUDE.md), [`doc
 | Status transitions | A final status is applied only by the payment repository's conditional update guarded by `processing`; the provider reference only by its "set if empty" update. No other code writes these columns. | [ADR-0005](adr/0005-apply-final-outcomes-with-one-conditional-update-guarded-by-processing.md) |
 | ID strategy | UUIDv7 generated in Go (`uuid.NewV7()`) for payments and jobs, stored as `uuid`. The provider reference is the provider's opaque text. | repo ADR-0003 |
 | Time | Database time is authoritative: `created_at`, `updated_at` and a job's next-attempt time are computed in SQL (`now()`; `clock_timestamp() + retry delay` for the next attempt, so the delay counts from the end of the attempt, not the start of the claim transaction), so a skewed worker clock cannot shift retries. | here |
-| Transactions | Create = one `postgres.WithTx` (payment + charge job). Worker = one transaction per attempt, holding the job row lock across the provider call ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md)). Applying an outcome = one statement, no explicit transaction. | here |
+| Transactions | Create = one `postgres.WithTx` (payment + charge job). Worker = one transaction per attempt, holding the job row lock across the provider call ([ADR-0004](adr/0004-claim-jobs-by-short-polling-with-a-row-lock-held-across-the-provider-call.md)). An attempt that fails after the provider call (recording the acceptance, closing or committing) is rolled back, and the job is then pushed back by the retry delay in one statement of its own that skips a job another worker holds, closed or already rescheduled. Applying an outcome = one statement, no explicit transaction. | here |
 | Configuration | `PAYFLOW_*` env vars, validated at start-up, fail fast. New keys are listed in §7. | `internal/config`; §7 |
 | Internationalisation | N/A — English error messages and logs. | — |
 | Observability | Logs only; metrics and tracing are roadmap "Advanced". | §7 |

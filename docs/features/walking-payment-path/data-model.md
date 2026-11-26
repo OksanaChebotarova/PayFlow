@@ -115,6 +115,7 @@ A charge request is a job of kind `charge` (glossary mapping, ADR-0003).
 **Access patterns:**
 - Claim: `SELECT … FROM jobs WHERE kind = 'charge' AND status = 'pending' AND next_attempt_at <= now() ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED` (ADR-0004, outage flow) → `jobs_due_idx`.
 - Reschedule / close by id inside the claim transaction → `jobs_pkey`.
+- Retry after a failed attempt (claim rolled back): one statement by id, only while `pending`, due and unlocked (`FOR UPDATE SKIP LOCKED`) → `jobs_pkey`.
 - One charge job per payment on insert (AC-01, ADR-0003) → `jobs_payment_id_kind_key`.
 **Constraints:** PK; FK → `payments(id)`; UNIQUE `jobs_payment_id_kind_key (payment_id, kind)`; CHECKs `jobs_kind_check`, `jobs_status_check`, `jobs_attempts_check`.
 

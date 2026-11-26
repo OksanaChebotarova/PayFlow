@@ -43,7 +43,7 @@ This task gives the worker its queue primitives: a claim that holds the row lock
 >
 > — `sad.md §5, Who owns which table, abridged` · full text: [sad.md](../sad.md)
 
-> **Time:** Database time is authoritative: [...] a job's next-attempt time [is] computed in SQL (`now()`, `now() + retry delay`), so a skewed worker clock cannot shift retries. **Transactions:** Worker = one transaction per attempt, holding the job row lock across the provider call.
+> **Time:** Database time is authoritative: [...] a job's next-attempt time [is] computed in SQL (`now()`; `clock_timestamp() + retry delay` for the next attempt), so a skewed worker clock cannot shift retries. **Transactions:** Worker = one transaction per attempt, holding the job row lock across the provider call.
 >
 > — `sad.md §8, Time / Transactions, abridged` · full text: [sad.md](../sad.md)
 
@@ -61,7 +61,7 @@ This task gives the worker its queue primitives: a claim that holds the row lock
 |---|---|---|---|
 | `jobs.status` | text | CHECK `pending/delivered/skipped/refused` | `pending` → one of the closed three; closed never reopened |
 | `jobs.attempts` | integer | `>= 0` | `+ 1` per delivery attempt (all classes) |
-| `jobs.next_attempt_at` | timestamptz | NOT NULL | `now() + retry delay` on a retryable attempt |
+| `jobs.next_attempt_at` | timestamptz | NOT NULL | `clock_timestamp() + retry delay` on a retryable attempt (end of the attempt, DB clock) |
 | `jobs.updated_at` | timestamptz | NOT NULL | `now()` on every UPDATE |
 | `payments.status` | text | — | read-only, unlocked (AC-18 pre-check) |
 
@@ -93,7 +93,7 @@ Internal — no API surface.
 
 - [ ] Failing integration tests first (`internal/worker/repository_test.go`, `//go:build integration`, fixtures `InsertPayment` / `InsertChargeJob`).
 - [ ] `ClaimDue(ctx, tx) (Job, paymentStatus, bool, error)` — the claim query + unlocked `SELECT status FROM payments WHERE id = $1`; returns the job (id, payment id, amount, currency, attempts) inside an open transaction owned by the caller.
-- [ ] `Reschedule(ctx, tx, jobID, delay)` — `attempts = attempts + 1, next_attempt_at = now() + $delay, updated_at = now()`.
+- [ ] `Reschedule(ctx, tx, jobID, delay)` — `attempts = attempts + 1, next_attempt_at = clock_timestamp() + $delay, updated_at = now()`.
 - [ ] `Close(ctx, tx, jobID, status)` — `status ∈ {delivered, skipped, refused}`, `attempts + 1` for delivered/refused (an attempt happened), unchanged for skipped.
 - [ ] No writes to `payments` from this package.
 
