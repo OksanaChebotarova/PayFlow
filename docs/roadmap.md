@@ -1,6 +1,6 @@
 ---
 status: living
-updated_at: "2026-11-17"
+updated_at: "2026-11-30"
 ---
 
 # Roadmap — PayFlow
@@ -20,7 +20,7 @@ A merchant sends a payment and gets exactly one answer with the correct final st
 | # | Step | Source | Size | Status |
 |---|---|---|:---:|---|
 | 1 | Repo skeleton — Go module, three binaries (api, worker, mockprovider), gRPC contract skeleton, PostgreSQL in Compose, goose migrations, CI, Testcontainers helper; one test talks to a real database → [`features/_scaffold/`](./features/_scaffold/) | `architecture-map.md` §Stack · `spikes.md` §Spikes S0 | S | spec'd |
-| 2 | Walking payment path — merchant creates a payment over gRPC, a worker sends it to an always-succeeding mock, the webhook moves it to `succeeded` → [`features/walking-payment-path/`](./features/walking-payment-path/) | `idea-brief.md` §7 Recommendation · `spikes.md` §Spikes S1 | M | spec'd |
+| 2 | Walking payment path — merchant creates a payment over gRPC, a worker sends it to an always-succeeding mock, the webhook moves it to `succeeded` → [`features/walking-payment-path/`](./features/walking-payment-path/) | `idea-brief.md` §7 Recommendation · `spikes.md` §Spikes S1 | M | shipped |
 | 3 | Merchant isolation — API key per merchant (hashed) in gRPC request metadata, checked by a server interceptor; every query scoped by `merchant_id`; merchant A cannot see merchant B's payment | `spikes.md` §Spikes S2 | S | idea |
 | 4 | Idempotent payment creation — same key returns the same response, different params get 409, 50 concurrent requests make 1 payment | `spikes.md` §Spikes S3 | S | idea |
 | 5 | Duplicate-purchase guard — a second payment for the same `order_id` is refused while one is active, allowed after `failed` / `declined` | `spikes.md` §Spikes S4 | S | idea |
@@ -104,3 +104,4 @@ Zones come from [`docs/architecture-map.md`](./architecture-map.md) (greenfield 
 
 | Step | Shipped | Link |
 |---|---|---|
+| 2 · Walking payment path | 2026-11-30 | [changelog](./features/walking-payment-path/_ship/changelog.md) · PR from `docs/foundation` (link once opened) |
