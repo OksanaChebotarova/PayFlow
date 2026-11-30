@@ -250,7 +250,8 @@ func TestRunOnceAcceptedRecordsThenCloses(t *testing.T) {
 // A failure after the provider call must not leave the job due at its old
 // time: as the oldest due job it would win every claim and block the queue
 // (review R3). The attempt is rolled back and the job is pushed back by the
-// retry delay in a fresh transaction, like a retryable attempt.
+// retry delay in one guarded statement (RetryAfterFailure), like a retryable
+// attempt.
 func TestRunOnceFailureAfterCallReschedules(t *testing.T) {
 	accepted := provider.Attempt{Class: provider.Accepted, ProviderReference: "ref-1"}
 	dbDown := errors.New("db down")
