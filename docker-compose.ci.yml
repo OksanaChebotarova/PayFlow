@@ -7,17 +7,17 @@
 services:
   migrate:
     build:
-      cache_from: [type=gha,scope=payflow-migrate]
-      cache_to: [type=gha,scope=payflow-migrate,mode=max]
+      cache_from: ["type=gha,scope=payflow-migrate"]
+      cache_to: ["type=gha,scope=payflow-migrate,mode=max"]
   api:
     build:
-      cache_from: [type=gha,scope=payflow-api]
-      cache_to: [type=gha,scope=payflow-api,mode=max]
+      cache_from: ["type=gha,scope=payflow-api"]
+      cache_to: ["type=gha,scope=payflow-api,mode=max"]
   worker:
     build:
-      cache_from: [type=gha,scope=payflow-worker]
-      cache_to: [type=gha,scope=payflow-worker,mode=max]
+      cache_from: ["type=gha,scope=payflow-worker"]
+      cache_to: ["type=gha,scope=payflow-worker,mode=max"]
   mockprovider:
     build:
-      cache_from: [type=gha,scope=payflow-mockprovider]
-      cache_to: [type=gha,scope=payflow-mockprovider,mode=max]
+      cache_from: ["type=gha,scope=payflow-mockprovider"]
+      cache_to: ["type=gha,scope=payflow-mockprovider,mode=max"]
