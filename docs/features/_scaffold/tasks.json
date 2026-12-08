@@ -1,0 +1,68 @@
+{
+  "slug": "_scaffold",
+  "tasks": [
+    {
+      "id": "S1",
+      "title": "Create the Go module, folder structure and three entry points (api, worker, mockprovider) that start and stop cleanly",
+      "layer": "scaffold",
+      "deps": [],
+      "acs": [],
+      "dod": "go build ./... succeeds; each binary starts, logs a slog JSON start line and exits cleanly on SIGINT/SIGTERM",
+      "files_hint": ["go.mod", "cmd/api/", "cmd/worker/", "cmd/mockprovider/", "internal/config/"]
+    },
+    {
+      "id": "S2",
+      "title": "Wire the test harness: unit test layout, integration build tag and the Testcontainers PostgreSQL helper, plus the smoke test",
+      "layer": "scaffold",
+      "deps": ["S1"],
+      "acs": [],
+      "dod": "go test ./... is green without Docker; go test -tags=integration ./... runs a smoke test that starts PostgreSQL and pings it",
+      "files_hint": ["internal/testutil/", "internal/platform/postgres/"]
+    },
+    {
+      "id": "S3",
+      "title": "Set up goose with timestamped SQL migrations and an initial empty migration, applied by the Testcontainers helper",
+      "layer": "scaffold",
+      "deps": ["S2"],
+      "acs": [],
+      "dod": "make migrate-up and make migrate-down apply and revert cleanly; the integration smoke test runs on a migrated database",
+      "files_hint": ["migrations/", "Makefile"]
+    },
+    {
+      "id": "S4",
+      "title": "Set up the gRPC contract skeleton: buf config, an empty payflow.v1 service with a health check, generated code committed, api binary serving gRPC and the chi HTTP router side by side",
+      "layer": "scaffold",
+      "deps": ["S1"],
+      "acs": [],
+      "dod": "buf generate produces no diff against committed gen/; the api binary answers the gRPC health check and HTTP GET /healthz",
+      "files_hint": ["api/proto/payflow/v1/", "gen/payflow/v1/", "buf.yaml", "buf.gen.yaml", "internal/grpcapi/", "internal/httpapi/"]
+    },
+    {
+      "id": "S5",
+      "title": "Add Docker Compose (PostgreSQL + the three binaries), a Dockerfile and Makefile targets build/test/test-integration/lint/generate/migrate-up/migrate-down",
+      "layer": "scaffold",
+      "deps": ["S3", "S4"],
+      "acs": [],
+      "dod": "docker compose up starts all services and the api health check passes; every Makefile target runs",
+      "files_hint": ["docker-compose.yml", "Dockerfile", "Makefile"]
+    },
+    {
+      "id": "S6",
+      "title": "Add golangci-lint config and the GitHub Actions CI workflow (generate check, build, lint, unit and integration tests)",
+      "layer": "scaffold",
+      "deps": ["S5"],
+      "acs": [],
+      "dod": "golangci-lint run is clean; the CI workflow is valid and its commands match the Makefile",
+      "files_hint": [".golangci.yml", ".github/workflows/ci.yml"]
+    },
+    {
+      "id": "S7",
+      "title": "Write CLAUDE.md from the conventions in docs/architecture-map.md",
+      "layer": "scaffold",
+      "deps": ["S1"],
+      "acs": [],
+      "dod": "CLAUDE.md states the layout, error, persistence, test-first and migration conventions exactly as the map fixes them",
+      "files_hint": ["CLAUDE.md"]
+    }
+  ]
+}

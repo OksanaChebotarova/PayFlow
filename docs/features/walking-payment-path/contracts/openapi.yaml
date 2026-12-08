@@ -1,0 +1,149 @@
+# Derived contract — walking-payment-path, PayFlow's own HTTP surface (the `api` binary, chi).
+#   fields + constraints  ← data-model.md (payments.id, payments.status)
+#   responses             ← sad.md §6 Critical flow 3 alt-branches, §8 Error handling
+#   operation list        ← spec.md US-03 / US-04, AC-09 … AC-12b, AC-16, AC-17
+# The merchant API is gRPC: see payflow/v1/payment_service.proto. The provider's own HTTP
+# contract (charge requests, mock control routes) is provider.openapi.yaml.
+# Deviations from the api-stage defaults, all by ADR (see api-sync-report.md §Deviations):
+#   - no BearerAuth: provider notifications are unauthenticated until roadmap step 6 (spec §3);
+#   - no {code, message, details?} error body: the intake answers with plain status codes
+#     (repo ADR-0004, SAD §8);
+#   - no Idempotency-Key header: the payment id is the idempotency key (ADR-0006).
+openapi: 3.1.0
+
+info:
+  title: PayFlow HTTP API
+  version: 0.1.0
+  description: |
+    PayFlow never moves money: it delivers one charge request per payment to the Provider and
+    learns the charge outcome from the Provider's asynchronous provider notification, which it
+    treats as the source of a final status. This document is the intake for those notifications
+    (US-03, US-04) plus the liveness probe. A notification is acknowledged once its effect is
+    recorded or once it is deliberately ignored, so the Provider stops delivering what PayFlow has
+    and redelivers only what PayFlow could not record.
+
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local stack (docker compose; published on loopback only, SAD §7)
+  - url: http://api:8080
+    description: Inside the compose network (the mock provider's notify URL)
+
+# Unauthenticated in this step (spec §3, §6.1 accepted debt, local-only). Roadmap step 6 adds
+# authenticity checks; it adds a requirement here without changing the request body.
+security: []
+
+tags:
+  - name: provider-notifications
+    description: Provider → PayFlow charge outcomes (US-03, US-04)
+  - name: ops
+    description: Liveness (existing, unchanged by this feature)
+
+paths:
+  /v1/provider-notifications:
+    post:
+      tags: [provider-notifications]
+      operationId: receiveProviderNotification
+      summary: Receive a provider notification with a charge outcome
+      description: |
+        Applies the reported outcome to the payment named by `payment_id` with one conditional
+        update guarded by `processing` (ADR-0005): the first final outcome recorded wins and a
+        final status never changes. The notification never sets the provider reference (AC-10).
+
+        Every branch below except "could not record" is acknowledged with 204:
+
+        - **applied** — the payment was processing and now has the outcome (AC-09, AC-16);
+        - **ignored, malformed** — the body is not JSON, names no payment id, names one that is
+          not a well-formed UUID, or carries an outcome other than `succeeded`, `declined` or
+          `failed`; nothing changes, a structured log entry records it (AC-17);
+        - **ignored, unknown payment** — a well-formed payment id that no payment has (AC-11);
+        - **ignored, already final** — the payment already has a final status, including the
+          loser of two concurrent outcomes (AC-12, AC-12b).
+
+        Refusing malformed notifications, authenticity checks and event deduplication belong to
+        roadmap step 6. Unknown extra fields are ignored, so step 6 can add fields (for example an
+        event id) without breaking senders.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderNotification" }
+            examples:
+              succeeded:
+                summary: Successful charge (AC-09)
+                value:
+                  payment_id: "01900000-0000-7000-8000-000000000001"
+                  outcome: succeeded
+              declined:
+                summary: Declined charge (AC-16)
+                value:
+                  payment_id: "01900000-0000-7000-8000-000000000002"
+                  outcome: declined
+              malformed:
+                summary: Malformed — acknowledged and ignored (AC-17)
+                value:
+                  payment_id: "not-a-uuid"
+                  outcome: refunded
+      responses:
+        "204":
+          description: |
+            Acknowledged. The outcome was applied, or the notification was ignored as malformed,
+            for an unknown payment or for an already-final payment (each ignored case leaves one
+            structured log entry with its reason and the payment id it named, when it named one).
+        "500":
+          description: |
+            Not acknowledged — an unexpected server error. Treated by the Provider like 503.
+        "503":
+          description: |
+            Not acknowledged — PayFlow is running but could not record the notification's effect;
+            the payment is unchanged. A redelivery is handled as if it were the first delivery, or
+            as already final (AC-09b).
+
+  /healthz:
+    get:
+      tags: [ops]
+      operationId: getHealth
+      summary: Liveness probe
+      description: 200 while the process serves HTTP. Existing endpoint, unchanged by this feature.
+      security: []
+      responses:
+        "200":
+          description: The process serves HTTP
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+              example:
+                status: ok
+
+components:
+  schemas:
+    # The well-formed shape. The intake still acknowledges a body that does not conform (AC-17),
+    # so this schema is the contract for senders, not a rejection rule.
+    ProviderNotification:
+      type: object
+      required: [payment_id, outcome]
+      additionalProperties: true
+      properties:
+        payment_id:
+          type: string
+          format: uuid
+          description: The payment id the charge request carried (payments.id, ADR-0006).
+          example: "01900000-0000-7000-8000-000000000001"
+        outcome:
+          $ref: "#/components/schemas/ChargeOutcome"
+
+    # The final payment statuses a provider notification may report: payments.status values
+    # minus `processing` and `unknown` (unknown is never reported by a provider; step 7).
+    ChargeOutcome:
+      type: string
+      enum: [succeeded, declined, failed]
+      description: The charge outcome; becomes the payment status of the same name.
+
+    Health:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ok]

@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly full run on purpose: ci + e2e as on a push, plus the latency
+    # scenario (test-plan §CI placement); nightly e2e runs feed the spec §7 KPI (20 of 20 consecutive runs green).
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The event is part of the group, so a push to main never cancels the
+# nightly run on the same ref (and the other way round).
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Generate check (committed gen/ must match buf output)
+        run: |
+          make generate
+          git diff --exit-code -- gen
+          test -z "$(git status --porcelain -- gen)"
+
+      - name: Build
+        run: make build
+
+      - name: Lint
+        run: make lint
+
+      - name: Unit tests
+        run: make test
+
+      - name: Integration tests (Testcontainers PostgreSQL)
+        run: make test-integration
+
+  # End-to-end scenarios against the docker compose stack (ADR-0008). A
+  # separate job so the unit/integration job stays image-free and fast.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Image layers come from the GitHub Actions cache (docker-compose.ci.yml);
+      # type=gha needs a buildx builder and the Actions runtime token.
+      - uses: docker/setup-buildx-action@v3
+      - uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: End-to-end tests (docker compose stack)
+        run: make test-e2e
+        env:
+          PAYFLOW_E2E_COMPOSE_FILES: docker-compose.ci.yml
+          PAYFLOW_E2E_KEEP_STACK: "1" # keep containers so the next step can print their logs
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -p payflow-e2e logs --no-color --tail 200
+
+  # create/read p95 latency (spec §6) on a schedule or on demand only: shared
+  # runners make latency numbers noisy (test-plan §CI placement, SAD R6).
+  latency:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: Latency scenario (docker compose stack)
+        run: make test-e2e-latency
+        env:
+          PAYFLOW_E2E_COMPOSE_FILES: docker-compose.ci.yml
+          PAYFLOW_E2E_KEEP_STACK: "1" # keep containers so the next step can print their logs
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -p payflow-e2e logs --no-color --tail 200
