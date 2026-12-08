@@ -104,4 +104,4 @@ Zones come from [`docs/architecture-map.md`](./architecture-map.md) (greenfield 
 
 | Step | Shipped | Link |
 |---|---|---|
-| 2 · Walking payment path | 2026-11-30 | [changelog](./features/walking-payment-path/_ship/changelog.md) · PR from `docs/foundation` (link once opened) |
+| 2 · Walking payment path | 2026-11-30 | [changelog](./features/walking-payment-path/_ship/changelog.md) · [PR #1](https://github.com/OksanaChebotarova/PayFlow/pull/1) |
